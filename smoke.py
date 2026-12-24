@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory() as work:
         return json.loads(block["text"])
     try:
         assert rpc("initialize")["serverInfo"]["name"]=="oneg"
-        assert len(rpc("tools/list")["tools"])==10
+        assert len(rpc("tools/list")["tools"])==24
         assert len(call("media"))==2
         project={"clips":[{"src":"a clip.mp4","start_ms":200,"end_ms":2200,"speed":200,"look":"mono"},
                           {"src":"b.mp4","speed":50,"end_ms":1000}]}
@@ -52,6 +52,54 @@ with tempfile.TemporaryDirectory() as work:
         call("probe",bad=True,src="../secret.mp4")
         for changes in [dict(speed=0),dict(end_ms=5000),dict(typo=1),dict(text="x:y"),dict(graphic="unknown")]:
             call("plan",bad=True,project={"clips":[dict(src="b.mp4",**changes)]})
+        assert call("load", filename="cut.json")["clips"][0]["speed"]==200
+        assert call("frame",src="out.mp4",at_ms=200)[:2]==b"\xff\xd8"
+        assert call("verify",src="out.mp4",project=project)["ok"]
+        assert not call("verify",src="draft.mp4",project=project)["ok"]
+        fit=call("fit",project=project,target_ms=1500)
+        assert fit["duration_ms"]==1500
+        assert call("compare",before=project,after=fit["project"])["after_ms"]==1500
+        operations=[dict(op="split",index=0,at_ms=1200),dict(op="remove",index=1),
+                    dict(op="duplicate",index=1),dict(op="move",index=2,to=0),
+                    dict(op="set",index=0,values={"look":"mirror"})]
+        edit=call("edit",project=project,operations=operations)["project"]
+        assert len(edit["clips"])==3 and edit["clips"][0]["look"]=="mirror"
+        call("edit",bad=True,project=project,operations=operations+[dict(op="remove",index=99)])
+        call("fit",bad=True,project=project,target_ms=5000)
+        run("ffmpeg","-v","error","-f","lavfi","-i","color=black:s=320x180:r=30:d=3",
+            "-f","lavfi","-i","sine=d=3","-af","volume=enable='between(t,1,2)':volume=0","pause.mp4")
+        report=call("inspect",src="pause.mp4")
+        assert report["black_ms"] and report["frozen_ms"] and report["silence_ms"],report
+        cut=call("tighten",project={"clips":[{"src":"pause.mp4"}]},noise_db=-36,minimum_ms=500,padding_ms=80)
+        assert 780<cut["removed_ms"]<900,cut
+        assert call("tighten",project={"clips":[{"src":"b.mp4"}]},noise_db=-36,minimum_ms=500,padding_ms=80)["removed_ms"]==0
+        call("load",bad=True,filename="../cut.json")
+        import workflow,os
+        original=os.getcwd()
+        try:
+            os.chdir(root)
+            token=workflow.action("request",dict(project=project,brief="Shorten"))["id"]
+            assert call("inbox")[0]["id"]==token
+            call("propose",id=token,summary="Cut in half",project=fit["project"])
+            call("propose",bad=True,id=token,summary="Late change",project=edit)
+            assert call("status",id=token)["state"]=="ready"
+            workflow.action("accepted",{"id":token})
+            assert call("status",id=token)["state"]=="accepted" and not call("inbox")
+        finally:
+            os.chdir(original)
+        if os.name=="posix":
+            first=call("enqueue",project=project,mode="render",output="async.mp4")
+            late=call("enqueue",project=project,mode="preview",output="later.mp4")
+            call("enqueue",bad=True,project=project,mode="render",output="async.mp4")
+            assert call("cancel",id=late["id"])["state"] in ("cancelled","cancelling")
+            for _ in range(300):
+                state=call("job",id=first["id"])
+                if state["state"]=="complete":
+                    break
+                time.sleep(.05)
+            assert state["state"]=="complete",state
+            assert not (root/"later.mp4").exists()
+            assert call("verify",project=project,src="async.mp4")["ok"]
         print("PASS: MCP, edits, stream timing, graphics, sheet, scene cut, validation")
     finally:
         server.stdin.close()

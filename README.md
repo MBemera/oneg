@@ -2,7 +2,7 @@
 
 A local video editor for agents and people. Blood compiles a JSON timeline into one FFmpeg filter graph. Edit it in the browser, through MCP or with a command. Keep the project alongside your footage and change tools without converting it.
 
-![oneg editing a three-shot motion sequence](studio.jpg)
+![Studio reviewing an agent proposal for Pulse](studio.jpg)
 
 ## Start
 
@@ -65,7 +65,42 @@ Register this stdio MCP server with your client, using absolute paths. No API ke
 {"mcpServers":{"oneg":{"command":"python3","args":["/path/to/oneg/agent.py","/path/to/footage"]}}}
 ```
 
-Tools include media, probe, scenes, graphics, plate, plan, save, preview, sheet and render. Sheet returns JPEG image content. Render and save publish new files in the selected directory. Run only on trusted local media. The folder restriction is not an OS sandbox. The server processes one request at a time.
+### Studio review
+
+1. Start Studio and the agent server in the **same media directory**. Add footage, select **Agent**, and choose **Inspect source**, **Cut pauses** or **Fit to time**. These three actions work offline without a model.
+2. For a custom edit, write a brief and choose **Queue for agent**. In your MCP client ask your agent to pick up the request using [oneg-review](skills/oneg-review/SKILL.md). The studio does not launch a model or wake a sleeping client. The external agent must call inbox and propose.
+3. Keep the tab open. Compare the shot changes, download a rendered preview, then apply or discard. Editing the timeline disables application of an outdated proposal. Undo those edits or discard and request a fresh cut. One Undo reverses the entire accepted proposal.
+
+The local SQLite file `.oneg-review.sqlite3` retains briefs, timeline snapshots, proposals and review decisions. It contains no video. Keep the folder private. Remove this database after closing both processes to clear the review history. The active review is bound to the browser tab. Use trusted media only. Neither bridge is a filesystem sandbox.
+
+### 24 MCP tools
+
+| Workflow | Tools |
+|---|---|
+| Find footage | media, probe, scenes, sheet, frame, inspect |
+| Build an edit | load, edit, tighten, fit, graphics, plate |
+| Review together | inbox, propose, status, compare |
+| Check and export | plan, save, preview, render, verify |
+| Background rendering | enqueue, job, cancel |
+
+**edit** returns a changed copy after the Blood planner validates the full batch. Operations use the updated zero-based positions. Here is an example for a source clip spanning 3 seconds or more.
+
+```json
+{
+  "project": {"clips":[{"src":"take.mp4"}]},
+  "operations": [
+    {"op":"split","index":0,"at_ms":1200},
+    {"op":"set","index":0,"values":{"look":"mono"}},
+    {"op":"set","index":1,"values":{"graphic":"fade"}}
+  ]
+}
+```
+
+**fit** is also available natively as `oneg fit cut.json 8000 > short.json`. It preserves shot order and speed, centring the remaining source ranges. Check for cut-off dialogue. **tighten** splits audible clips at long pauses, retaining padding. The local button uses −36 dB, a 500 ms minimum and 80 ms padding. The detection threshold is independent of clip gain. Clips with no audio stream or zero volume are left intact. Review the proposed ranges before applying.
+
+**inspect** runs a decode pass for quiet sections, volume, black and frozen frames. A bounded memory cache uses path, modification time, size and inode. **verify** compares the master against the plan for duration, audio/video length, codecs and dimensions. Flags need human judgement. This is not a perceptual sync or speech test.
+
+**enqueue** accepts project, mode (preview or render) and a fresh output basename on POSIX. One worker encodes at a time with up to eight running or waiting jobs per server. Use **job** or **cancel** with the returned id while keeping the MCP server alive. Requests run in the same session. Closing stdin cancels unfinished work. Completed files publish by hard link in the media directory, with no replacement. Other platforms can use synchronous preview and render.
 
 Use the [editing](skills/oneg-edit/SKILL.md), [graphics](skills/oneg-graphics/SKILL.md) and [Baku](skills/oneg-baku/SKILL.md) instructions directly or copy their folders into your agent's skills directory.
 
@@ -90,4 +125,4 @@ blood build --release --opt z -o oneg
 python3 smoke.py
 ```
 
-The smoke test generates local test footage, runs the ten MCP tools, checks stream duration, scene boundaries, four animated plates and all overlay presets, and exercises invalid requests and overwrite refusal.
+The smoke test generates local test footage, runs all 24 MCP tools on POSIX, checks stream duration, scene boundaries, four animated plates and all overlay presets, and exercises review decisions, job cancellation, invalid requests and overwrite refusal.

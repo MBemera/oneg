@@ -57,6 +57,30 @@ footer{height:37px;border-top:1px solid var(--border);padding:0 20px}footer smal
 [hidden]{display:none!important}
 @media(max-width:1050px){main{grid-template-columns:195px 1fr 219px}#bin,#props,.bar,.tabs{padding-left:12px;padding-right:12px}header{padding:0 12px;gap:3px}.wide{display:none}.stage{margin:0 10px}.controls{gap:0}.row{gap:6px}#left,#right{padding:9px 5px}.controls time{font-size:11px}}
 @media(max-width:760px){body{height:auto;display:flex;flex-direction:column}header{height:58px;overflow:auto}strong{font-size:25px}header button{padding:9px;font-size:12px}header button svg,#zoom,#count{display:none}main{display:contents}#monitor{order:1;height:clamp(308px,78vw,460px)}section{order:2;height:242px}aside:first-child{order:3}aside:last-child{order:4}#bin{display:flex;gap:12px;overflow:auto}.asset{min-width:168px;width:168px;margin:0}.bar{overflow:auto}section .bar button{padding:8px}.stage{margin:0 12px}section button svg{display:none}#undo svg,#redo svg{display:block}.controls{gap:6px}#empty svg{width:48px}}
+#agentTab:before{content:"";width:7px;height:7px;background:var(--red);transform:rotate(45deg)}
+#agentPanel{font-size:13px;line-height:1.45;overflow-wrap:anywhere}
+#agentPanel button{background:#222225;width:100%;min-height:37px}
+#agentPanel button.red{background:#e72436;color:white}
+#agentPanel button:hover{filter:brightness(1.24)}
+#agentPanel .task,.fit{display:flex;justify-content:space-between;align-items:center;background:#222225;border-radius:6px;margin-bottom:8px;gap:6px}
+.fit{padding-right:10px}.fit input{background:#111113;width:53px;text-align:center;padding:5px}
+#agentPanel .fit button{justify-content:flex-start;width:auto;flex:1}
+#agentPanel small{font-size:11px;color:#bdbdc2}
+#agentPanel hr{margin:18px 0}
+#brief{width:100%;font:inherit;color:white;line-height:1.5;padding:12px;height:88px;resize:vertical;background:#080809;border:1px solid #38383c;border-radius:6px;margin:0 0 8px}
+#brief:focus{outline:1px solid #ff3646}
+#agentPanel .subhead{font-weight:650;letter-spacing:-.04em;font-size:15px;margin:0 0 12px}
+#agentPanel .hint,#agentNote,#report{font-size:12px;line-height:1.5;color:#aaaab2;margin:10px 0 0}
+#report,#briefCopy{white-space:pre-line}
+#agentPanel #cancel,#agentPanel #reviewPreview{margin-top:10px}
+#agentNote{color:#ff8993}
+#timing{font-size:25px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:-.05em;margin:15px 0}
+#diff{border-top:1px solid #323236;margin-bottom:16px;max-height:190px;overflow:auto}
+#diff div{border-bottom:1px solid #323236;padding:10px 0;font-size:12px;color:#c3c3cb;white-space:pre-line}
+#diff b{display:block;font-size:12px;color:white}
+#agentPanel .row button{padding:8px 5px}
+.tabs{gap:18px}
+@media(max-width:1050px){.tabs{gap:12px}.tabs button{font-size:12px}}
 </style>
 <header><strong>oneg</strong><div class="grow"></div><button id="open">Open</button><button id="save" title="Download project JSON">Save project</button><button id="draft" class="wide">Preview</button><button id="render" class="red">Export MP4</button></header>
 <main>
@@ -64,7 +88,36 @@ footer{height:37px;border-top:1px solid var(--border);padding:0 20px}footer smal
 <div id="monitor"><div class="bar"><span class="label">Viewer</span><div class="grow"></div><small id="format"></small></div>
 <div class="stage"><video id="screen" hidden playsinline></video><div id="empty"><svg width="110" height="65" viewBox="0 0 110 65"><path d="M1 20V1H24M86 1H109V20M109 45V64H86M24 64H1V45" stroke="#67676d" fill="none"/><path fill="#ff343f" d="M40 27H74L70 38H36Z"/></svg><h2>New sequence</h2><p>Drop footage here or choose a clip from Media.</p><button id="pick" class="red">Choose video</button></div></div>
 <div class="controls"><time id="now">00:00.000</time><button id="prev" title="Previous clip">|◀︎</button><button id="play" title="Play / pause (Space)">▶︎</button><button id="next" title="Next clip">▶︎|</button><time id="total">00:00.000</time></div></div>
-<aside><div class="tabs"><button id="clipTab" class="active">Clip</button><button id="outputTab">Output</button></div><div id="props"><div id="settings" hidden>
+<aside><div class="tabs"><button id="clipTab" class="active">Clip</button><button id="agentTab">Agent</button><button id="outputTab">Output</button></div><div id="props"><div id="agentPanel" hidden>
+ <div id="actions">
+  <div class="subhead">Local tools</div>
+  <button id="tighten" class="task"><span>Cut pauses</span><small>0.5 s +</small></button>
+  <div class="fit"><button id="fit">Fit to time</button><input id="seconds" type="number" aria-label="Target seconds" min="0.1" step="0.1" value="5"><small>sec</small></div>
+  <button id="scan" class="task"><span>Inspect source</span><small>Audio + video</small></button>
+  <div id="report" hidden></div>
+  <hr>
+  <div class="subhead">Agent brief</div>
+  <textarea id="brief" maxlength="1500" placeholder="Describe your edit…" aria-label="Editing brief"></textarea>
+  <button class="red" id="sendBrief">Queue for agent</button>
+  <p class="hint">A connected MCP agent can pick this up from its inbox.</p>
+ </div>
+ <div id="pending" hidden>
+  <div class="subhead">Queued for review</div>
+  <div id="briefCopy"></div>
+  <p class="hint">Waiting for an MCP agent to return an edit.</p>
+  <button id="cancel">Cancel request</button>
+ </div>
+ <div id="result" hidden>
+  <div class="subhead">Review edit</div>
+  <div id="outcome"></div>
+  <div id="timing"></div>
+  <div id="diff"></div>
+  <div class="row"><button class="red" id="accept">Apply edit</button><button id="reject">Discard</button></div>
+  <button id="reviewPreview">Render preview</button>
+ </div>
+ <div role="status" id="agentNote"></div>
+</div>
+<div id="settings" hidden>
 <div class="row"><label>Canvas<select id="size"><option>1280x720</option><option>1920x1080</option><option>1080x1920</option><option>1080x1080</option></select></label><label>FPS<input id="fps" type="number" min="1" max="60"></label></div>
 <label>Encoder<select id="encoder"><option value="cpu">CPU · x264</option><option value="nvenc">NVIDIA · NVENC</option><option value="videotoolbox">Apple · VideoToolbox</option></select></label></div><div id="clipPanel"><div id="name">No clip selected</div><div id="edit" hidden>
 <div class="row"><label>In (s)<input id="start_ms" type="number" step=".01" min="0"></label><label>Out (s)<input id="end_ms" type="number" step=".01" min="0"></label></div>
@@ -145,9 +198,10 @@ for(const id in paths){
  if(['undo','redo','prev','next','play'].includes(id)){el.setAttribute('aria-label',el.title);el.textContent=''}
  el.insertAdjacentHTML(id==='right'?'beforeend':'afterbegin',icon(id))
 }
-for(let id of ['clipTab','outputTab'])$(id).onclick=()=>{
+for(let id of ['clipTab','agentTab','outputTab'])$(id).onclick=()=>{
+ $('agentPanel').hidden=id!=='agentTab'
  $('clipPanel').hidden=id!=='clipTab';$('settings').hidden=id!=='outputTab'
- for(let t of ['clipTab','outputTab'])$(t).classList.toggle('active',id===t)
+ for(let t of ['clipTab','agentTab','outputTab'])$(t).classList.toggle('active',id===t)
 }
 const queue=[], thumbs=new Map()
 let workers=0
@@ -209,6 +263,7 @@ function timeline(){
 const fields=['start_ms','end_ms','speed','volume','look','graphic','text']
 function draw(f=0,run=false){
  v.pause();timeline()
+ if(proposal)review(proposal)
  let c=current()
  $('format').textContent=p.width+' × '+p.height+' / '+p.fps+' fps'
  $('encoder').value=p.encoder||'cpu'
@@ -307,12 +362,131 @@ $('pick').onclick=$('add').onclick=()=>$('files').click()
 $('files').onchange=e=>upload(e.target.files)
 document.ondragover=e=>e.preventDefault();document.ondrop=e=>{e.preventDefault();upload(e.dataTransfer.files)}
 document.onkeydown=e=>{
- if(['INPUT','SELECT'].includes(e.target.tagName))return
+ if(['INPUT','SELECT','TEXTAREA'].includes(e.target.tagName))return
  if(e.code==='Space'){e.preventDefault();$('play').click()}
  if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){$(e.shiftKey?'redo':'undo').click();e.preventDefault()}
  if(e.key==='s')$('split').click()
  if(e.key==='ArrowRight'||e.key==='ArrowLeft')seek(pos()+(e.key==='ArrowLeft'?-1:1)*1000/p.fps)
 }
 fetch('/graphics').then(r=>r.json()).then(list=>list.forEach(g=>$('graphic').add(new Option(({none:'None',lower:'Lower third',stamp:'Label',title:'Title',focus:'Focus mark'})[g]||g[0].toUpperCase()+g.slice(1),g))))
+let proposal=null,requestID=null,baseSnapshot='',watcher=null
+const api=async(op,data)=>(await post('agent/'+op,JSON.stringify(data))).json()
+const sec=n=>Number((n/1000).toFixed(2))+'s'
+const note=s=>$('agentNote').textContent=s
+function mode(id){
+ for(const key of ['actions','pending','result'])$(key).hidden=key!==id
+ note('')
+}
+function review(item){
+ proposal=item
+ mode('result')
+ $('outcome').textContent=item.summary
+ $('timing').textContent=sec(item.before_ms)+' → '+sec(item.after_ms)
+ $('diff').replaceChildren()
+ function line(title,desc){
+  const box=document.createElement('div'),h=document.createElement('b')
+  h.textContent=title
+  box.append(h,document.createTextNode(desc))
+  $('diff').append(box)
+ }
+ const describe=obj=>Object.entries(obj).map(([field,[a,b]])=>{
+  const printable=x=>field.endsWith('_ms')?sec(x):['speed','volume'].includes(field)?x+'%':String(x||'—')
+  return field.replace('_ms','')+'   '+printable(a)+' → '+printable(b)
+ }).join('\n')
+ if(Object.keys(item.settings).length)line('Output',describe(item.settings))
+ for(const change of item.changes){
+  const c=item.project.clips[change.index], f=change.fields
+  const n=String(change.index+1).padStart(2,'0')
+  if(!c)line(n+'   Removed',f.src[0])
+  else if(f.src&&f.src[0]===null)line(n+'   Added '+c.src,sec(c.start_ms)+' – '+sec(c.end_ms))
+  else line(n+'   '+c.src,describe(f))
+ }
+ const stale=JSON.stringify(p)!==baseSnapshot
+ $('accept').disabled=stale
+ if(stale)note('Timeline changed. Undo your changes or discard this proposal.')
+}
+async function poll(){
+ const id=requestID
+ if(!id)return
+ try{
+  const r=await api('status',{id})
+  if(id!==requestID)return
+  if(r.state==='ready'){
+   clearInterval(watcher);review(r.proposal);msg('Agent edit ready to review')
+  }else if(r.state!=='pending'){clearInterval(watcher);requestID=null;mode('actions')}
+ }catch(e){note(e.message)}
+}
+function job(id,fn){
+ $(id).onclick=async()=>{
+  const btn=$(id)
+  btn.disabled=true
+  note('')
+  try{await fn()}catch(e){note(e.message)}finally{
+   btn.disabled=false
+   if(proposal&&baseSnapshot!==JSON.stringify(p))$('accept').disabled=true
+  }
+ }
+}
+async function requestEdit(op){
+ if(!current())throw Error('Add footage to the timeline first.')
+ const original=structuredClone(p)
+ baseSnapshot=JSON.stringify(original)
+ $('actions').inert=true
+ try{
+  if(op==='request'){
+   const brief=$('brief').value.trim()
+   if(!brief)throw Error('Write a brief first.')
+   const r=await api(op,{brief,project:original})
+   requestID=r.id
+   $('briefCopy').textContent=brief
+   mode('pending')
+   watcher=setInterval(poll,1300)
+   return
+  }
+  note('Analysing footage…')
+  const settings=op==='fit'?{target_ms:Math.round(Number($('seconds').value)*1000)}:{noise_db:-36,minimum_ms:500,padding_ms:80}
+  const result=await api(op,{project:original,...settings})
+  const diff=await api('compare',{before:original,after:result.project})
+  if(!diff.changes.length)return note('No edits needed.')
+  review({...diff,project:result.project,summary:op==='fit'?'Trim both ends of each shot while keeping the original speed.':'Remove '+sec(result.removed_ms)+' of quiet audio. Keep 80 ms around each cut.'})
+ }finally{$('actions').inert=false}
+}
+job('tighten',()=>requestEdit('tighten'))
+job('fit',()=>requestEdit('fit'))
+job('sendBrief',()=>requestEdit('request'))
+job('scan',async()=>{
+ if(!current())throw Error('Select a clip first.')
+ const src=current().src
+ note('Scanning '+src+'…')
+ const r=await api('inspect',{src})
+ note('')
+ $('report').hidden=false
+ $('report').textContent=[src+'  ·  '+sec(r.duration_ms),r.audio?r.silence_ms.length+' pauses  ·  peak '+(r.max_db??'—')+' dB':'No audio track',
+ r.black_ms.length+' black ranges  ·  '+r.frozen_ms.length+' freezes',...r.silence_ms.slice(0,5).map(([a,b])=>'Quiet   '+sec(a)+' – '+sec(b))].join('\n')
+})
+async function discard(){
+ if(requestID)await api('dismissed',{id:requestID})
+ requestID=null;clearInterval(watcher);proposal=null;mode('actions')
+}
+job('cancel',discard);job('reject',discard)
+job('reviewPreview',async()=>{
+ note('Rendering review copy…')
+ const r=await post('preview',JSON.stringify(proposal.project))
+ download(await r.blob(),'oneg-review.mp4');note('')
+})
+job('accept',async()=>{
+ const item=proposal
+ if(!item||JSON.stringify(p)!==baseSnapshot)throw Error('Timeline changed. Review again.')
+ await post('plan',JSON.stringify(item.project))
+ if(!proposal||item!==proposal||JSON.stringify(p)!==baseSnapshot)throw Error('Timeline changed. Review again.')
+ document.body.inert=true
+ try{
+  if(requestID)await api('accepted',{id:requestID})
+  remember();p=item.project;idx=0;proposal=null;requestID=null;mode('actions')
+  draw();msg('Edit applied · Undo to restore the previous cut')
+  if(p.clips.some(c=>!media.has(c.src)))await loadBin()
+ }finally{document.body.inert=false}
+})
+
 loadBin();draw()
 </script></html>

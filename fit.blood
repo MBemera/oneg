@@ -1,0 +1,39 @@
+namespace oneg
+
+// Preserve order and playback speed. Remove equal fractions of source handles
+// from both sides of each shot. Carry the rounding residual to the next shot.
+fn fit_project(mut p: Project, plan: Plan, target: u64) needs { std.sys.Stdio, std.sys.Process } {
+    if target == 0 || target > plan.duration_ms {
+        stop("Target must be positive and no longer than the original cut")
+        return
+    }
+    let consumed: u64 = 0
+    for shot in plan.shots {
+        let boundary = (shot.offset_ms + shot.duration_ms) * target / plan.duration_ms
+        if boundary <= consumed || (boundary - consumed) * p.fps < 1000 {
+            stop("Target leaves a shot shorter than one frame")
+            return
+        }
+        let i = shot.index
+        let available = shot.source_end_ms - p.clips[i].start_ms
+        let speed = p.clips[i].speed
+        let keep = std.num.min(available, ((boundary - consumed) * speed + 99) / 100)
+        let start = p.clips[i].start_ms + (available - keep) / 2
+        p.clips[i].start_ms = start
+        p.clips[i].end_ms = start + keep
+        consumed += keep * 100 / speed
+    }
+}
+
+test "fit distributes time across retimed clips" {
+    let p = Project { clips: [Clip { src: "a", speed: 200 }, Clip { src: "b", start_ms: 200 }] }
+    let plan = Plan { shots: [
+        Shot { index: 0, offset_ms: 0, duration_ms: 1000, source_end_ms: 2000, audio: false },
+        Shot { index: 1, offset_ms: 1000, duration_ms: 2000, source_end_ms: 2200, audio: false }
+    ], duration_ms: 3000, args: [] }
+    provide { std.sys.Host } { fit_project(mut p, plan, 1500) }
+    assert p.clips[0].start_ms == 500
+    assert p.clips[0].end_ms == 1500
+    assert p.clips[1].start_ms == 700
+    assert p.clips[1].end_ms == 1700
+}

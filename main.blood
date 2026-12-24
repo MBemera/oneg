@@ -25,6 +25,7 @@ struct Project {
 struct Shot {
     index: u64,
     offset_ms: u64,
+    source_end_ms: u64,
     duration_ms: u64,
     audio: bool,
 }
@@ -135,7 +136,7 @@ fn build(p: Project, draft: bool) -> Plan needs { std.sys.Stdio, std.sys.Process
         let len = end - c.start_ms
         let span = len * 100 / c.speed
         if span * p.fps < 1000 { stop("Clip $i shorter than one output frame") }
-        shots.push(Shot { index: i, offset_ms: total, duration_ms: span, audio: audio })
+        shots.push(Shot { index: i, source_end_ms: end, offset_ms: total, duration_ms: span, audio: audio })
         total += span
         for arg in ["-protocol_whitelist","file","-threads","2","-ss","${c.start_ms}ms","-t","${len}ms","-i",local(c.src)] {
             args.push(arg.clone())
@@ -187,7 +188,7 @@ fn sheet(src: str, dest: str) needs { std.sys.Stdio, std.sys.Process } {
 pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let a = std.os.args()
     if a.is_empty() || a[0] == "--help" {
-        say("oneg 0.1 | plate STYLE TITLE OUT.mp4 | scenes VIDEO | graphics | init VIDEO... > edit.json | probe VIDEO | plan PROJECT | preview PROJECT OUT.mp4 | render PROJECT OUT.mp4 | sheet VIDEO OUT.jpg  (PROJECT may be - for stdin)")
+        say("oneg 0.2 | fit PROJECT TARGET_MS | plate STYLE TITLE OUT.mp4 | scenes VIDEO | graphics | init VIDEO... > edit.json | probe VIDEO | plan PROJECT | preview PROJECT OUT.mp4 | render PROJECT OUT.mp4 | sheet VIDEO OUT.jpg  (PROJECT may be - for stdin)")
         return
     }
     if a[0] == "graphics" { say(std.json.encode(graphics())); return }
@@ -204,13 +205,19 @@ pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } 
         say(std.json.format_pretty(json) ?? json.clone())
         return
     }
-    if !(op == "plan" && a.len() == 2 || (op == "preview" || op == "render") && a.len() == 3) {
+    if !(op == "plan" && a.len() == 2 || (op == "preview" || op == "render" || op == "fit") && a.len() == 3) {
         stop("Invalid command. Run oneg --help")
     }
     let raw = read_project(a[1]) ?? { stop("Cannot read project"); return }
     let project = std.json.decode<Project>(raw) ?? { stop("Invalid project JSON. See oneg init"); return }
     if !(strict(raw) ?? false) { stop("Unknown or duplicate project field. See oneg init") }
     let plan = build(project, op == "preview")
+    if op == "fit" {
+        let target = std.num.parse_u64(a[2]) ?? 0
+        fit_project(mut project, plan, target)
+        say(std.json.encode(project))
+        return
+    }
     if op == "plan" { say(std.json.encode(plan)); return }
     if !a[2].ends_with(".mp4") { stop("Output must end in .mp4") }
     let output = local(a[2])

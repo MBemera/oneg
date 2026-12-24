@@ -2,6 +2,8 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
+import workflow
+import sqlite3
 import json, mimetypes, os, re, shutil, subprocess, sys, tempfile, threading, webbrowser
 
 HOME = Path(__file__).resolve().parent
@@ -72,6 +74,15 @@ class Studio(BaseHTTPRequestHandler):
     def do_POST(self):
         if self.headers.get("Host") != host or self.headers.get("Origin") != url:
             return self.send_error(403)
+        if self.path.startswith("/agent/"):
+            try:
+                op=self.path[7:]
+                size=int(self.headers["Content-Length"])
+                if op not in {"status","request","accepted","dismissed","inspect","tighten","fit","compare"} or not 0<size<=262144:
+                    return self.send_error(400)
+                return self.reply(workflow.action(op,json.loads(self.rfile.read(size))))
+            except (ValueError, KeyError, IndexError, TypeError, OSError, AttributeError, sqlite3.Error) as e:
+                return self.reply({"error":str(e)},400)
         if not jobs.acquire(False):
             return self.reply({"error": "Another job is running"}, 409)
         try:
