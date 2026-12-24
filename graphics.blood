@@ -23,9 +23,9 @@ fn graphic(c: Clip, span: u64) -> str needs { std.sys.Process, std.sys.Stdio } {
     let at = (span - std.num.min(span, 350)) .to_f64() / 1000.0
     match c.graphic {
         "none" => "",
-        "lower" => "drawbox=x=0:y=ih*.74:w=iw*.73:h=ih*.16:c=black@0.8:t=fill,drawbox=x=iw*.04:y=ih*.78:w=iw*.008:h=ih*.08:c=0xff2838:t=fill,drawtext=expansion=none:text='$t':fontsize='min(h*.057,w*.66/$n)':fontcolor=white:x=w*.065:y=h*.82-th/2,",
-        "title" => "drawbox=c=black@0.55:t=fill,drawbox=x=iw*.45:y=ih*.61:w=iw*.1:h=ih*.012:c=0xff2838:t=fill,drawtext=expansion=none:text='$t':fontsize='min(h*.12,w*.9/$n)':fontcolor=white:x=(w-tw)/2:y=(h-th)/2,",
-        "stamp" => "drawbox=x=iw*.05:y=ih*.06:w=iw*.35:h=ih*.09:c=0xe51c30:t=fill,drawtext=expansion=none:text='$t':fontsize='min(h*.046,w*.31/$n)':fontcolor=white:x=w*.07:y=h*.105-th/2,",
+        "lower" => "drawbox=x=0:y=ih*.74:w=iw*.73:h=ih*.16:c=black@0.8:t=fill,drawbox=x=iw*.04:y=ih*.78:w=iw*.008:h=ih*.08:c=0xff2838:t=fill,drawtext=font='Inter':expansion=none:text='$t':fontsize='min(h*.057,w*.66/$n)':fontcolor=white:x=w*.065:y=h*.82-th/2,",
+        "title" => "drawbox=c=black@0.55:t=fill,drawbox=x=iw*.45:y=ih*.61:w=iw*.1:h=ih*.012:c=0xff2838:t=fill,drawtext=font='Inter':expansion=none:text='$t':fontsize='min(h*.12,w*.9/$n)':fontcolor=white:x=(w-tw)/2:y=(h-th)/2,",
+        "stamp" => "drawtext=font='Inter':expansion=none:text='$t':fontsize='min(h*.041,w*.52/$n)':fontcolor=white:box=1:boxcolor=0xe51c30:boxborderw=10:x=w*.058:y=h*.092-th/2,",
         "letterbox" => "drawbox=h=ih*.095:c=black:t=fill,drawbox=y=ih*.905:h=ih*.095:c=black:t=fill,",
         "focus" => "drawbox=x=iw*.45:y=ih*.42:w=iw*.1:h=ih*.16:c=white@0.8:t=2,drawbox=x=iw*.495:y=ih*.495:w=iw*.01:h=ih*.01:c=red:t=fill,",
         "flash" => "fade=in:d=0.18:color=white,",
@@ -53,7 +53,7 @@ fn plate(style: str, title: str, dest: str) needs { std.sys.Process, std.sys.Std
         _ => { stop("Choose ember, orbit, pulse or steel"); "" },
     }
     let src = "gradients=s=1280x720:r=30:d=3:seed=7:x0=390:y0=180:x1=1140:y1=620:n=4:speed=0.07:$pattern"
-    let vf = "drawgrid=w=64:h=64:t=1:c=white@0.06,drawbox=x=88:y=306:w=56:h=9:c=0xff263a:t=fill,drawtext=expansion=none:text='$title':fontcolor=white:fontsize='min(98,1080/${title.len()})':x=88:y='345+80*pow(max(0,1-t*2.5),3)':alpha='min(1,t*4)',fade=in:d=0.18,fade=out:st=2.65:d=0.35,format=yuv420p"
+    let vf = "drawbox=x=94:y=280:w=62:h=11:c=0xff263a:t=fill,drawtext=font='Inter':expansion=none:text='$title':fontcolor=white:fontsize='min(128,1080/${title.len()})':x=88:y='325+64*pow(max(0,1-t*2.5),3)':alpha='min(1,t*4)',fade=in:d=0.18,fade=out:st=2.65:d=0.35,format=yuv420p"
     let _ = run("ffmpeg", ["-v","error","-n","-nostdin","-f","lavfi","-i",src,"-vf",vf,
         "-an","-c:v","libx264","-threads","4","-preset","veryfast","-crf","18","-movflags","+faststart",local(dest)])
     say("{\"src\":${std.json.encode(dest)},\"duration_ms\":3000}")

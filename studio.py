@@ -92,6 +92,12 @@ class Studio(BaseHTTPRequestHandler):
                             length -= len(data)
                     os.link(tmp, name)
                 return self.reply({"src": name})
+            if self.path == "/scenes" and 0 < length < 4096:
+                name = json.loads(self.rfile.read(length))["src"]
+                if not source(name):
+                    raise ValueError("Select local media")
+                proc = subprocess.run([BIN, "scenes", name], capture_output=True)
+                return self.reply(proc.stdout, 400 if proc.returncode else 200)
             if self.path not in ("/plan", "/render", "/preview") or not 0 < length <= 262144:
                 return self.send_error(400)
             body = self.rfile.read(length)

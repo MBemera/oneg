@@ -2,18 +2,18 @@
 
 A local video editor for agents and people. Blood compiles a JSON timeline into one FFmpeg filter graph. Edit it in the browser, through MCP or with a command. Keep the project alongside your footage and change tools without converting it.
 
-![oneg studio with four animated titles](studio.jpg)
+![oneg editing a three-shot motion sequence](studio.jpg)
 
 ## Start
 
-Install [Blood 0.0.19](https://github.com/anomalyco/blood), a compatible Clang and FFmpeg with ffprobe, libx264, AAC, drawtext, gradients and a default font. Python 3.10+ is only needed for the optional bridges and integration tests. Tested on Linux x86-64.
+Install [Blood 0.0.19](https://github.com/anomalyco/blood), a compatible Clang and FFmpeg with ffprobe, libx264, AAC, drawtext, gradients and a default font. The interface and text presets prefer Inter when installed. Python 3.10+ is only needed for the optional bridges and integration tests. Tested on Linux x86-64.
 
 ```sh
 blood build --release --opt z -o oneg
 python3 studio.py /path/to/footage
 ```
 
-Studio opens on loopback. Choose a trusted media folder. Import copies files into it and refuses name collisions. Click media to append, click a clip to seek, press S to split, use arrows to step and Space to play. Adjust in/out points, speed, volume and graphics in the inspector. Move clips, duplicate, delete or undo. Save JSON downloads the editable timeline. Put it beside the footage for CLI use.
+Studio opens on loopback. Choose a trusted media folder. Import copies files into it and refuses name collisions. Click a thumbnail to append the whole video or choose Detect scenes to add individual shots. Click the ruler to seek, press S to split, use arrows to step and Space to play. Use Clip for in/out points, speed, volume and overlays. Use Output for frame size, frame rate and encoder. Move clips, duplicate, delete or undo. Save project downloads the editable timeline. Put it beside the footage for CLI use.
 
 The source monitor approximates looks and caps volume at 100%. Use Preview for composited graphics and encoded timing. Export downloads H.264/AAC MP4. The browser needs a playable source codec. Studio and MCP use media basenames from one folder. CLI paths resolve from the working directory.
 
