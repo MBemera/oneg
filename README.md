@@ -1,2 +1,3 @@
-# bloodshot
-Video editor written in Blood
+# oneg
+
+Video editor written in Blood.
