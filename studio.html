@@ -1,0 +1,187 @@
+<!doctype html>
+<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>oneg / studio</title>
+<style>
+*{box-sizing:border-box}body{--r:#ff343f;--line:#303033;--dim:#a4a4aa;color-scheme:dark;margin:0;background:#080809;color:#eeeef0;font:13px Arial,sans-serif;display:grid;grid-template-rows:62px minmax(360px,1fr) 246px;height:100dvh;min-width:330px}
+header,footer,.row,.controls,.bar{display:flex;gap:10px;align-items:center}header,.bar{padding:0 18px;border-bottom:1px solid var(--line)}header{background:#101011}
+strong{letter-spacing:-2px;font-size:29px;line-height:1;margin-right:16px}strong:before{content:"";display:inline-block;background:var(--r);width:23px;height:7px;margin:0 9px 5px 2px;transform:skew(-18deg)}
+button,select,input{font:inherit;color:inherit;background:#222225;border:1px solid #363639;border-radius:5px;padding:8px 11px;min-width:0}button{cursor:pointer;font-weight:550;white-space:nowrap}button:hover{background:#363639}button:disabled{opacity:.38;cursor:default}.red{background:#e91f30;border-color:#ff3947;color:white}.red:hover{background:#ff3947}.grow{flex:1}small,time,.label,#status{font:11px ui-monospace,monospace;color:var(--dim)}.label{letter-spacing:1.5px;text-transform:uppercase}.bar{height:47px;flex:none}.bar b{font-weight:550}main{display:grid;grid-template-columns:23% 1fr 23%;min-height:0}aside,section{background:#121214;overflow:auto}aside:first-child{border-right:1px solid var(--line)}aside:last-child{border-left:1px solid var(--line)}#bin,#props{padding:16px}.card{display:flex;width:100%;align-items:center;gap:10px;text-align:left;margin-bottom:10px;padding:6px;background:#19191b}.card video{width:38%;aspect-ratio:16/10;background:black;object-fit:cover;border-radius:3px}.card span{overflow:hidden;text-overflow:ellipsis}.card i{margin-left:auto;font-style:normal;color:#aaa;font-size:18px}
+#monitor{display:flex;flex-direction:column;background:#09090a;min-width:0;overflow:hidden}.stage{position:relative;flex:1;min-height:0;display:grid;place-items:center;padding:12px}.stage video{position:absolute;background:#000;max-width:95%;max-height:94%;height:94%;object-fit:contain}.controls{justify-content:center;padding:12px}.controls button{background:none;border:0;font-size:17px}time{font-size:12px;color:white}#empty{text-align:center}#empty svg{display:block;margin:0 auto 22px}h2{font-size:20px;letter-spacing:-.6px}p{line-height:1.6;color:var(--dim)}label{display:grid;gap:7px;margin-bottom:16px;color:#bbb;font-size:12px}input,select{width:100%;color:white;background:#09090a}.row>*{flex:1;min-width:0}hr{border:0;border-bottom:1px solid var(--line);margin:16px 0}#name{overflow:hidden;white-space:nowrap;text-overflow:ellipsis;margin:0 0 16px}section{border-top:1px solid var(--line);overflow:hidden}.bar button{padding:6px 10px;font-size:12px}#rail{overflow-x:auto;padding:0 20px;height:155px}#track{position:relative;min-width:100%;height:140px}#ruler{height:35px;cursor:crosshair;display:flex;justify-content:space-between;align-items:center;background:repeating-linear-gradient(90deg,#555 0 1px,transparent 1px 2%) left bottom/100% 5px no-repeat}
+#clips{display:flex;height:92px;gap:0}#clips button{overflow:hidden;position:relative;text-align:left;min-width:0;padding:0;background:#252528;border:2px solid #101012;border-radius:6px}#clips .active{border-color:var(--r)}#clips img{display:block;width:100%;height:60px;object-fit:cover;opacity:.7}#clips span{display:block;overflow:hidden;text-overflow:ellipsis;font:11px monospace;padding:6px 8px}#head{pointer-events:none;position:absolute;top:24px;height:113px;width:1px;background:var(--r)}#head:before{content:"";position:absolute;left:-5px;top:-5px;border:6px solid transparent;border-top:10px solid var(--r)}footer{padding:0 18px;height:40px;border-top:1px solid var(--line)}#status{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}#status:before{content:"● ";color:var(--r)}[hidden]{display:none!important}#zoom{width:80px;accent-color:var(--r);padding:0}
+@media(max-width:900px){.wide{display:none}main{grid-template-columns:22% 1fr 205px}header,.bar{gap:5px;padding:0 9px}.card{display:grid}.card video{width:100%}.card i{display:none}#props,#bin{padding:10px}}
+@media(max-width:700px){body{height:auto;display:flex;flex-direction:column}header{height:55px}strong{font-size:23px;margin:0}button{padding:7px}main{display:contents}#monitor{order:1;height:360px}section{order:2}aside:first-child{order:3}aside:last-child{order:4}#bin{display:flex;overflow:auto}.card{min-width:125px;width:125px;margin-right:8px}.bar{overflow:auto}#zoom{display:none}}
+</style>
+<header><strong>oneg</strong><span class="label wide">Studio</span><div class="grow"></div><button id="open">Open</button><button id="save">Save JSON</button><button id="draft" class="wide">Preview</button><button id="render" class="red">Export MP4</button></header>
+<main>
+<aside><div class="bar"><b>Media</b><small id="count"></small><div class="grow"></div><button id="add">＋ Import</button></div><div id="bin"></div></aside>
+<div id="monitor"><div class="bar"><span class="label">Program</span><div class="grow"></div><small id="format"></small></div>
+<div class="stage"><video id="screen" hidden playsinline></video><div id="empty"><svg width="110" height="65" viewBox="0 0 110 65"><path d="M1 20V1H24M86 1H109V20M109 45V64H86M24 64H1V45" stroke="#67676d" fill="none"/><path fill="#ff343f" d="M40 27H74L70 38H36Z"/></svg><h2>Start a cut</h2><p>Add a clip from Media or drop a video here.</p><button id="pick" class="red">Import video</button></div></div>
+<div class="controls"><time id="now">00:00.000</time><button id="prev" title="Previous clip">|◀︎</button><button id="play" title="Play / pause (Space)">▶︎</button><button id="next" title="Next clip">▶︎|</button><time id="total">00:00.000</time></div></div>
+<aside><div class="bar"><b>Inspector</b></div><div id="props">
+<div class="row"><label>Canvas<select id="size"><option>1280x720</option><option>1920x1080</option><option>1080x1920</option><option>1080x1080</option></select></label><label>FPS<input id="fps" type="number" min="1" max="60"></label></div>
+<label>Encoder<select id="encoder"><option value="cpu">CPU · x264</option><option value="nvenc">NVIDIA · NVENC</option><option value="videotoolbox">Apple · VideoToolbox</option></select></label><hr><div id="name">Select a clip</div><div id="edit" hidden>
+<div class="row"><label>In · seconds<input id="start_ms" type="number" step=".01" min="0"></label><label>Out · seconds<input id="end_ms" type="number" step=".01" min="0"></label></div>
+<div class="row"><label>Speed %<input id="speed" type="number" min="50" max="200"></label><label>Volume %<input id="volume" type="number" min="0" max="400"></label></div>
+<label>Look<select id="look"><option value="clean">Original</option><option value="mono">Monochrome</option><option value="mirror">Mirror</option><option value="punch">Punch</option></select></label>
+<label>Graphic<select id="graphic"></select></label><label>Caption<input id="text" maxlength="48" placeholder="Title or label"></label>
+<div class="row"><button id="left">← Move</button><button id="right">Move →</button></div></div></div></aside>
+</main>
+<section><div class="bar"><b class="wide">Timeline</b><button id="undo" title="Undo">↶</button><button id="redo" title="Redo">↷</button><button id="split">Split</button><button id="dup">Duplicate</button><button id="del">Delete</button><div class="grow"></div><input id="zoom" aria-label="Timeline zoom" type="range" min="1" max="8" value="1"><button id="check">Check cut</button></div>
+<div id="rail"><div id="track"><div id="ruler"></div><div id="clips"></div><div id="head"></div></div></div>
+<footer><span id="status" role="status">Ready</span><div class="grow"></div><small class="wide">SPACE play　 S split　 ← → frame　 ⌘ / Ctrl Z undo</small></footer></section>
+<input type="file" hidden id="files" multiple accept="video/*"><input type="file" hidden id="json" accept=".json">
+<script>
+const $=id=>document.getElementById(id), v=$('screen'), msg=t=>$('status').textContent=t
+let p={clips:[],width:1280,height:720,fps:30}, idx=0, past=[], future=[], media=new Map(), offset=0, duration=0
+const current=()=>p.clips[idx], span=c=>(c.end_ms-c.start_ms)*100/c.speed
+const time=n=>new Date(Math.max(0,n)).toISOString().slice(n>=3600000?11:14,23)
+function remember(){past.push(JSON.stringify([p,idx]));if(past.length>80)past.shift();future=[]}
+function restore(a,b){if(!a.length)return;b.push(JSON.stringify([p,idx]));[p,idx]=JSON.parse(a.pop());draw()}
+function add(name){
+ const m=media.get(name)
+ if(!m?.ms)return msg('Waiting for video metadata')
+ remember();idx=p.clips.length
+ p.clips.push({src:name,start_ms:0,end_ms:m.ms,speed:100,volume:100,look:'clean',graphic:'none',text:''});draw()
+}
+async function loadBin(){
+ const names=await (await fetch('/bin')).json()
+ $('count').textContent=names.length
+ $('bin').replaceChildren()
+ if(!names.length)$('bin').textContent='No media yet'
+ for(const name of names){
+  const card=document.createElement('button'), label=document.createElement('span'), plus=document.createElement('i')
+  let m=media.get(name)
+  if(!m){
+   const vid=document.createElement('video');m={vid};media.set(name,m)
+   vid.muted=true;vid.preload='metadata';vid.playsInline=true
+   vid.onloadedmetadata=()=>{m.ms=Math.round(vid.duration*1000);vid.currentTime=Math.min(.2,vid.duration/2)}
+   vid.onseeked=()=>{let canvas=document.createElement('canvas');canvas.width=240;canvas.height=135;canvas.getContext('2d').drawImage(vid,0,0,240,135);m.thumb=canvas.toDataURL('image/jpeg');if(p.clips.length)timeline()}
+   vid.onerror=()=>msg('Browser cannot preview '+name+' · use the CLI')
+   vid.src='/media/'+encodeURIComponent(name)
+  }
+  label.textContent=name;plus.textContent='+';card.title='Add '+name;card.className='card';card.append(m.vid,label,plus);card.onclick=()=>add(name);$('bin').append(card)
+ }
+}
+function timeline(){
+ duration=p.clips.reduce((s,c)=>s+span(c),0)
+ offset=p.clips.slice(0,idx).reduce((s,c)=>s+span(c),0)
+ $('total').textContent=time(duration)
+ $('clips').replaceChildren();$('ruler').replaceChildren()
+ for(let i=0;i<=5;i++){const el=document.createElement('small');el.textContent=time(duration*i/5);$('ruler').append(el)}
+ p.clips.forEach((c,i)=>{
+  let el=document.createElement('button'), image=document.createElement('img'), label=document.createElement('span')
+  el.style.width=span(c)/duration*100+'%';el.className=idx===i?'active':''
+  label.textContent=c.src+' · '+(span(c)/1000).toFixed(2)+'s'
+  if(media.get(c.src)?.thumb)image.src=media.get(c.src).thumb
+  el.append(image,label);el.onclick=e=>{idx=i;draw((e.clientX-el.getBoundingClientRect().left)/el.offsetWidth)}
+  $('clips').append(el)
+ })
+}
+const fields=['start_ms','end_ms','speed','volume','look','graphic','text']
+function draw(f=0,run=false){
+ v.pause();timeline()
+ let c=current()
+ $('format').textContent=p.width+' × '+p.height+' / '+p.fps+' fps'
+ $('encoder').value=p.encoder||'cpu'
+ let size=p.width+'x'+p.height
+ if(!Array.from($('size').options).some(o=>o.value===size))$('size').add(new Option(size,size))
+ $('size').value=size;$('fps').value=p.fps
+ $('undo').disabled=!past.length;$('redo').disabled=!future.length
+ for(let id of ['prev','play','next','split','dup','del','render','draft','save','check'])$(id).disabled=!c
+ $('empty').hidden=!!c;v.hidden=!c;$('edit').hidden=!c;$('name').textContent=c?.src||'Select a clip'
+ if(!c){$('head').style.left='0';$('now').textContent=time(0);return}
+ for(let key of fields)$(key).value=key.endsWith('_ms')?c[key]/1000:c[key]
+ $('left').disabled=idx===0;$('right').disabled=idx===p.clips.length-1
+ if(v.dataset.file!==c.src){v.dataset.file=c.src;v.src='/media/'+encodeURIComponent(c.src)}
+ v.style.aspectRatio=p.width+'/'+p.height;v.style.width='auto'
+ v.style.filter=({mono:'grayscale(1)',punch:'contrast(1.12) saturate(1.25)'})[c.look]||'none'
+ v.style.transform=c.look==='mirror'?'scaleX(-1)':'none'
+ v.playbackRate=c.speed/100;v.volume=Math.min(1,c.volume/100)
+ v.currentTime=(c.start_ms+(c.end_ms-c.start_ms)*f)/1000
+ msg(c.graphic==='none'?'Source monitor · '+c.src:'Graphic: '+c.graphic+' · Preview to see the rendered result')
+ if(run)v.play().catch(e=>msg(e.message))
+}
+function seek(ms,run=false){
+ for(let i=0;i<p.clips.length;i++){
+  let n=span(p.clips[i]);if(ms<n||i===p.clips.length-1){idx=i;draw(Math.max(0,Math.min(.99999,ms/n)),run);return}ms-=n
+ }
+}
+function pos(){return current()?offset+(v.currentTime*1000-current().start_ms)*100/current().speed:0}
+function update(){
+ let c=current();if(!c)return
+ $('now').textContent=time(pos());$('head').style.left=Math.min(100,Math.max(0,pos()/duration*100))+'%'
+ if((!v.paused||v.ended)&&v.currentTime*1000>=c.end_ms-1){
+  if(idx+1<p.clips.length){idx++;draw(0,true)}else{v.pause();$('play').textContent='▶︎'}
+ }
+}
+function tick(){update();if(!v.paused)requestAnimationFrame(tick)}
+v.onplay=()=>{$('play').textContent='Ⅱ';tick()};v.onpause=()=>$('play').textContent='▶︎';v.onseeked=update;v.onended=update
+$('play').onclick=()=>{if(!v.paused)return v.pause();if(pos()>=duration-2)return seek(0,true);v.play().catch(e=>msg(e.message))}
+$('prev').onclick=()=>{idx=Math.max(0,idx-1);draw()};$('next').onclick=()=>{idx=Math.min(p.clips.length-1,idx+1);draw()}
+$('ruler').onclick=e=>seek(duration*(e.clientX-e.currentTarget.getBoundingClientRect().left)/e.currentTarget.offsetWidth)
+$('zoom').oninput=e=>$('track').style.width=e.target.value*100+'%'
+$('encoder').onchange=e=>{remember();p.encoder=e.target.value;draw()}
+$('size').onchange=e=>{remember();[p.width,p.height]=e.target.value.split('x').map(Number);draw()}
+$('fps').onchange=e=>{if(e.target.checkValidity()&&+e.target.value){remember();p.fps=+e.target.value}draw()}
+for(let k of fields)$(k).onchange=e=>{
+ let c={...current()},x=e.target
+ c[k]=x.type==='number'?Math.round(+x.value*(k.endsWith('_ms')?1000:1)):x.value
+ if(c.start_ms<0||c.end_ms>media.get(c.src).ms+2||span(c)<1000/p.fps||c.speed<50||c.speed>200||c.volume<0||c.volume>400){draw();return msg('Invalid range or value')}
+ remember();p.clips[idx]=c;draw()
+}
+$('undo').onclick=()=>restore(past,future);$('redo').onclick=()=>restore(future,past)
+$('split').onclick=()=>{
+ const c=current(),t=Math.round(v.currentTime*1000)
+ if(Math.min(t-c.start_ms,c.end_ms-t)<10*c.speed/p.fps)return msg('Seek inside the clip to split')
+ remember();p.clips.splice(idx,1,{...c,end_ms:t},{...c,start_ms:t});idx++;draw()
+}
+$('dup').onclick=()=>{remember();p.clips.splice(idx+1,0,{...current()});idx++;draw()}
+$('del').onclick=()=>{remember();p.clips.splice(idx,1);idx=Math.max(0,Math.min(idx,p.clips.length-1));draw()}
+for(let [k,d] of [['left',-1],['right',1]])$(k).onclick=()=>{remember();const [c]=p.clips.splice(idx,1);idx+=d;p.clips.splice(idx,0,c);draw()}
+function download(blob,name){let a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(a.href),60000)}
+$('save').onclick=()=>download(new Blob([JSON.stringify(p,null,2)]),'oneg.json')
+async function post(path,body){
+ const r=await fetch('/'+path,{method:'POST',body})
+ if(!r.ok)throw Error((await r.json()).error||'Job failed')
+ return r
+}
+$('open').onclick=()=>$('json').click()
+$('json').onchange=async e=>{
+ try{
+  const raw=await e.target.files[0].text()
+  await post('plan',raw)
+  const next={width:1280,height:720,fps:30,...JSON.parse(raw)}
+  next.clips=next.clips.map(c=>{
+   if(!media.get(c.src)?.ms)throw Error('Wait for media or check browser codec support')
+   return {start_ms:0,volume:100,speed:100,look:'clean',graphic:'none',text:'',...c,end_ms:c.end_ms||media.get(c.src).ms}
+  })
+  remember();p=next;idx=0;draw()
+ }catch(err){msg(err.message)}finally{e.target.value=''}
+}
+for(let [key,op] of [['check','plan'],['draft','preview'],['render','render']])$(key).onclick=async()=>{
+ try{
+  msg(op+' running…');$(key).disabled=true
+  let result=await post(op,JSON.stringify(p))
+  if(op==='plan'){let plan=await result.json();msg('Valid · '+plan.shots.length+' clips · '+time(plan.duration_ms));return}
+  download(await result.blob(),'oneg-'+op+'.mp4');msg('Finished · '+op)
+ }catch(err){msg(err.message)}finally{$(key).disabled=!current()}
+}
+async function upload(files){
+ for(const file of files){
+  try{msg('Importing '+file.name);await post('import/'+encodeURIComponent(file.name),file);msg('Imported '+file.name)}catch(e){msg(e.message)}
+ }
+ await loadBin()
+}
+$('pick').onclick=$('add').onclick=()=>$('files').click()
+$('files').onchange=e=>upload(e.target.files)
+document.ondragover=e=>e.preventDefault();document.ondrop=e=>{e.preventDefault();upload(e.dataTransfer.files)}
+document.onkeydown=e=>{
+ if(['INPUT','SELECT'].includes(e.target.tagName))return
+ if(e.code==='Space'){e.preventDefault();$('play').click()}
+ if((e.ctrlKey||e.metaKey)&&e.key.toLowerCase()==='z'){$(e.shiftKey?'redo':'undo').click();e.preventDefault()}
+ if(e.key==='s')$('split').click()
+ if(e.key==='ArrowRight'||e.key==='ArrowLeft')seek(pos()+(e.key==='ArrowLeft'?-1:1)*1000/p.fps)
+}
+fetch('/graphics').then(r=>r.json()).then(list=>list.forEach(g=>$('graphic').add(new Option(g,g))))
+loadBin();draw()
+</script></html>

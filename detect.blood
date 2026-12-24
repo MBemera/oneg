@@ -1,0 +1,31 @@
+namespace oneg
+
+// Sample low-resolution frames once. Return an editable project rather than exporting.
+fn scenes(path: str) -> Project needs { std.sys.Stdio, std.sys.Process } {
+    let cmd = std.sys.command("ffmpeg")
+    cmd.args = ["-hide_banner","-nostdin","-nostats","-protocol_whitelist","file","-i",local(path),
+                "-vf","scale=192:-2,select='gt(scene,0.32)',showinfo","-an","-f","null","-"]
+    let result = std.sys.Process.run_status(cmd) ?? {
+        stop("Cannot start ffmpeg")
+        return Project { clips: [] }
+    }
+    if result.status != (std.sys.Exit.Code { code: 0 }) { stop("Scene detection failed") }
+    let clips = Vec.new<Clip>()
+    let start: u64 = 0
+    for line in result.stderr.lines() {
+        if !line.contains("Parsed_showinfo") { continue }
+        let parts = line.split("pts_time:")
+        if parts.len() != 2 { continue }
+        let fields = parts[1].trim().split(" ")
+        if fields.is_empty() { continue }
+        let sec = std.num.parse_f64(fields[0]) ?? 0.0
+        if !(sec > 0.0 && sec < 86400.0) { continue }
+        let end = (sec * 1000.0 + 0.5).to_u64()
+        if end < start + 200 { continue }
+        clips.push(Clip { src: path.clone(), start_ms: start, end_ms: end })
+        start = end
+        if clips.len() == 63 { break }
+    }
+    clips.push(Clip { src: path.clone(), start_ms: start })
+    Project { clips: move clips }
+}
