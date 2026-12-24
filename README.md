@@ -1,3 +1,93 @@
 # oneg
 
-Video editor written in Blood.
+A local video editor for agents and people. Blood compiles a JSON timeline into one FFmpeg filter graph. Edit it in the browser, through MCP or with a command. Keep the project alongside your footage and change tools without converting it.
+
+![oneg studio with four animated titles](studio.jpg)
+
+## Start
+
+Install [Blood 0.0.19](https://github.com/anomalyco/blood), a compatible Clang and FFmpeg with ffprobe, libx264, AAC, drawtext, gradients and a default font. Python 3.10+ is only needed for the optional bridges and integration tests. Tested on Linux x86-64.
+
+```sh
+blood build --release --opt z -o oneg
+python3 studio.py /path/to/footage
+```
+
+Studio opens on loopback. Choose a trusted media folder. Import copies files into it and refuses name collisions. Click media to append, click a clip to seek, press S to split, use arrows to step and Space to play. Adjust in/out points, speed, volume and graphics in the inspector. Move clips, duplicate, delete or undo. Save JSON downloads the editable timeline. Put it beside the footage for CLI use.
+
+The source monitor approximates looks and caps volume at 100%. Use Preview for composited graphics and encoded timing. Export downloads H.264/AAC MP4. The browser needs a playable source codec. Studio and MCP use media basenames from one folder. CLI paths resolve from the working directory.
+
+## First cut from the terminal
+
+With oneg on PATH, run these in a fresh media directory.
+
+```sh
+oneg plate ember "Opening shot" intro.mp4
+oneg plate steel "End credits" outro.mp4
+oneg init intro.mp4 outro.mp4 > cut.json
+oneg plan cut.json
+oneg preview cut.json draft.mp4
+oneg sheet draft.mp4 review.jpg
+oneg render cut.json final.mp4
+oneg probe final.mp4
+```
+
+For existing footage use `oneg scenes take.mp4 > shots.json` to find hard cuts with a downscaled pass. Review the proposed boundaries. The detector uses a fixed 0.32 threshold, ignores cuts within 200 ms of the previous cut and stops adding boundaries after 63. It can miss gradual changes. Use `oneg plan -` to validate piped JSON. Commands write JSON to stdout, with exit 2 on handled failures.
+
+```json
+{
+  "width": 1280, "height": 720, "fps": 30, "encoder": "cpu",
+  "clips": [
+    {"src": "intro.mp4", "start_ms": 200, "end_ms": 2400, "speed": 100},
+    {"src": "outro.mp4", "look": "mono", "volume": 0, "graphic": "stamp", "text": "TAKE 02"}
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| clips | 1–64, played in order. Repeat a source for split edits. |
+| width, height, fps | Even dimensions 16–4096, 1–60 fps. Fit and pad. Defaults to 1280×720 at 30. |
+| start_ms, end_ms | Source in/out. Defaults 0 and 0, where end 0 means through the end. |
+| speed, volume | Integer percentages. Speed 50–200, volume 0–400. Both default to 100. |
+| look | clean, mirror, mono, punch |
+| graphic | none, lower, title, stamp, frame, focus, flash, fade, letterbox |
+| text | Up to 48 ASCII letters, digits, spaces or .!?/- |
+| encoder | cpu, nvenc or videotoolbox. Hardware modes require a compatible FFmpeg build, driver and device. |
+
+Blood caches probe results per project invocation. Each clip seeks at input. The graph normalises stereo to 48 kHz and supplies silence when needed. Preview halves standard dimensions. Plan reports intended duration, rounded down to milliseconds per clip. Frame rounding and source timestamps can affect actual durations. Check the final streams. This is a single-track hard-cut editor with one preset graphic per clip. It has no multitrack audio mixer. Use new output paths. A failed direct CLI encode may leave a partial file.
+
+## Connect an agent
+
+Register this stdio MCP server with your client, using absolute paths. No API key or Python packages required.
+
+```json
+{"mcpServers":{"oneg":{"command":"python3","args":["/path/to/oneg/agent.py","/path/to/footage"]}}}
+```
+
+Tools include media, probe, scenes, graphics, plate, plan, save, preview, sheet and render. Sheet returns JPEG image content. Render and save publish new files in the selected directory. Run only on trusted local media. The folder restriction is not an OS sandbox. The server processes one request at a time.
+
+Use the [editing](skills/oneg-edit/SKILL.md), [graphics](skills/oneg-graphics/SKILL.md) and [Baku](skills/oneg-baku/SKILL.md) instructions directly or copy their folders into your agent's skills directory.
+
+## Baku and GPUs
+
+The optional [Baku](https://github.com/anomalyco/baku) bridge targets ba 0.7.5. It renders a packed Blender scene to a reusable clip. Install ba on the render host. Use a new output name.
+
+```sh
+python3 baku.py scene.blend local.mp4 --first 1 --last 48 --device GPU
+python3 baku.py scene.blend remote.mp4 --pod my-runpod --device GPU
+```
+
+The second command uploads the packed scene to an existing SSH alias. It requires a verified host key, key-based login, Python and ba available on the remote PATH. It does not rent or shut down instances. Billing on an existing pod continues independently. The GPU path and live Baku rendering still require hardware validation. CPU video editing works without Baku. Encoding acceleration does not accelerate the whole filter graph.
+
+## Verify
+
+```sh
+blood check
+blood test
+blood lint
+blood build --release --opt z -o oneg
+python3 smoke.py
+```
+
+The smoke test generates local test footage, runs the ten MCP tools, checks stream duration, scene boundaries, four animated plates and all overlay presets, and exercises invalid requests and overwrite refusal.

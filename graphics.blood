@@ -40,3 +40,21 @@ test "filter delimiters cannot enter drawtext" {
     assert !safe_text("x',movie=clip")
     assert safe_text("ONEG / TAKE 2")
 }
+
+// Three-second, reusable title plates. Keep external input out of the filter grammar.
+fn plate(style: str, title: str, dest: str) needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } {
+    if !safe_text(title) || title.is_empty() { stop("Use 1..48 plain title characters") }
+    if !dest.ends_with(".mp4") || (std.sys.Fs.exists(dest) ?? true) { stop("Choose a new .mp4 file") }
+    let pattern = match style {
+        "ember" => "t=linear:c0=0x08080a:c1=0x340008:c2=0xfc2438:c3=0x120003",
+        "orbit" => "t=spiral:c0=0x000000:c1=0x96969b:c2=0x121214:c3=0x000000",
+        "pulse" => "t=circular:c0=0x200006:c1=0xed1023:c2=0x110105:c3=0x200006",
+        "steel" => "t=square:c0=0x0c0c0c:c1=0x48484b:c2=0x171719:c3=0x060607",
+        _ => { stop("Choose ember, orbit, pulse or steel"); "" },
+    }
+    let src = "gradients=s=1280x720:r=30:d=3:seed=7:x0=390:y0=180:x1=1140:y1=620:n=4:speed=0.07:$pattern"
+    let vf = "drawgrid=w=64:h=64:t=1:c=white@0.06,drawbox=x=88:y=306:w=56:h=9:c=0xff263a:t=fill,drawtext=expansion=none:text='$title':fontcolor=white:fontsize='min(98,1080/${title.len()})':x=88:y='345+80*pow(max(0,1-t*2.5),3)':alpha='min(1,t*4)',fade=in:d=0.18,fade=out:st=2.65:d=0.35,format=yuv420p"
+    let _ = run("ffmpeg", ["-v","error","-n","-nostdin","-f","lavfi","-i",src,"-vf",vf,
+        "-an","-c:v","libx264","-threads","4","-preset","veryfast","-crf","18","-movflags","+faststart",local(dest)])
+    say("{\"src\":${std.json.encode(dest)},\"duration_ms\":3000}")
+}
