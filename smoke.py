@@ -131,6 +131,104 @@ with tempfile.TemporaryDirectory() as work:
         call("captions",bad=True,project=base,index=0,cues=cues+cues)
         for change in [dict(style="bad"),dict(text="🙃"),dict(color="red,box"),dict(unknown=True)]:
             call("captions",bad=True,project=base,index=0,cues=[{**cues[0],**change}])
+
+        # CLI ergonomics: help, version, studio.py --help and missing folder
+        oneg_bin = str(home / "oneg")
+        for flag in ("help", "-h", "--help"):
+            r = sp.run([oneg_bin, flag], cwd=root, capture_output=True, text=True)
+            assert r.returncode == 0 and "scenes VIDEO [THRESHOLD]" in r.stdout, (flag, r.returncode, r.stdout)
+        for flag in ("version", "-V", "--version"):
+            r = sp.run([oneg_bin, flag], cwd=root, capture_output=True, text=True)
+            assert r.returncode == 0 and r.stdout.strip() == "oneg 0.3.0", (flag, r.returncode, r.stdout)
+        r = sp.run([sys.executable, str(home / "studio.py"), "--help"], capture_output=True, text=True)
+        assert r.returncode == 0 and "usage:" in r.stdout.lower(), (r.returncode, r.stdout, r.stderr)
+        r = sp.run([sys.executable, str(home / "studio.py"), str(root / "no_such_folder")], capture_output=True, text=True)
+        assert r.returncode != 0 and "Traceback" not in r.stderr, (r.returncode, r.stderr)
+
+        # Duplicate JSON key vs malformed JSON
+        dup_json = '{"clips":[{"src":"b.mp4","volume":50,"volume":80}]}'
+        r = sp.run([oneg_bin, "plan", "-"], input=dup_json, cwd=root, capture_output=True, text=True)
+        assert r.returncode == 2 and "Duplicate project field" in r.stdout, (r.returncode, r.stdout)
+        r = sp.run([oneg_bin, "plan", "-"], input='{"clips":[', cwd=root, capture_output=True, text=True)
+        assert r.returncode == 2 and "Invalid project JSON" in r.stdout, (r.returncode, r.stdout)
+
+        # Scene detection threshold and failure stderr
+        run("ffmpeg","-v","error","-f","lavfi","-i","color=c=0x606060:s=160x90:r=15:d=1",
+            "-f","lavfi","-i","color=c=0x787878:s=160x90:r=15:d=1",
+            "-filter_complex","[0:v][1:v]concat=n=2:v=1:a=0[v]","-map","[v]","subtle.mp4")
+        default_scenes = json.loads(sp.check_output([oneg_bin, "scenes", "subtle.mp4"], cwd=root, text=True))
+        low_scenes = json.loads(sp.check_output([oneg_bin, "scenes", "subtle.mp4", "0.05"], cwd=root, text=True))
+        assert len(default_scenes["clips"]) == 1, default_scenes
+        assert len(low_scenes["clips"]) == 2 and low_scenes["clips"][1]["start_ms"] == 1000, low_scenes
+        assert len(call("scenes", src="subtle.mp4", threshold=0.05)["clips"]) == 2
+        r = sp.run([oneg_bin, "scenes", "subtle.mp4", "1.5"], cwd=root, capture_output=True, text=True)
+        assert r.returncode == 2 and "threshold" in r.stdout.lower(), (r.returncode, r.stdout)
+        r = sp.run([oneg_bin, "scenes", "missing_video.mp4"], cwd=root, capture_output=True, text=True)
+        assert r.returncode == 2 and "No such file" in r.stdout, (r.returncode, r.stdout)
+
+        # Rotation metadata: probe, upright render on landscape and portrait canvases, sheet
+        run("ffmpeg","-v","error","-f","lavfi","-i","testsrc2=s=320x180:r=30:d=1","-c:v","libx264","rot_src.mp4")
+        run("ffmpeg","-v","error","-display_rotation","90","-i","rot_src.mp4","-c","copy","rotated.mp4")
+        rot_probe = call("probe", src="rotated.mp4")
+        assert rot_probe["streams"][0]["side_data_list"][0]["rotation"] == 90, rot_probe
+        rot_land = {"clips":[{"src":"rotated.mp4"}], "width":320, "height":180, "fps":30}
+        call("render", project=rot_land, output="rot_land.mp4")
+        ref_land = sp.check_output(
+            ["ffmpeg","-v","error","-i","rotated.mp4","-an","-frames:v","1",
+             "-vf","scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2,setsar=1,format=yuv420p",
+             "-f","rawvideo","-pix_fmt","rgb24","-"], cwd=root)
+        got_land = sp.check_output(
+            ["ffmpeg","-v","error","-i","rot_land.mp4","-an","-frames:v","1",
+             "-f","rawvideo","-pix_fmt","rgb24","-"], cwd=root)
+        # Compare mean absolute pixel difference (lossy H.264 re-encode) to confirm upright orientation
+        diff_land = sum(abs(a - b) for a, b in zip(ref_land, got_land)) / len(ref_land)
+        assert diff_land < 12.0, f"Rotated landscape frame mismatch: MAD={diff_land}"
+        rot_port = {"clips":[{"src":"rotated.mp4"}], "width":180, "height":320, "fps":30}
+        call("render", project=rot_port, output="rot_port.mp4")
+        rot_port_probe = call("probe", src="rot_port.mp4")
+        assert [rot_port_probe["streams"][0]["width"], rot_port_probe["streams"][0]["height"]] == [180, 320]
+        assert call("sheet", src="rotated.mp4")[:2] == b"\xff\xd8"
+
+        # Atomic output: deterministic failed render leaves no destination or temp file, retry succeeds
+        if os.name == "posix":
+            fakebin = root / "fakebin"
+            fakebin.mkdir()
+            fake_ffmpeg = fakebin / "ffmpeg"
+            fake_ffmpeg.write_text('#!/bin/sh\necho "simulated encode error" >&2\nfor last; do :; done\n: > "$last"\nexit 1\n')
+            fake_ffmpeg.chmod(0o755)
+            env_fail = {**os.environ, "PATH": f"{fakebin}:{os.environ.get('PATH','')}"}
+            retry_proj = json.dumps({"clips":[{"src":"b.mp4","end_ms":500}]})
+            r = sp.run([oneg_bin, "render", "-", "retry.mp4"], input=retry_proj, cwd=root, env=env_fail, capture_output=True, text=True)
+            assert r.returncode == 2 and "simulated encode error" in r.stdout, (r.returncode, r.stdout)
+            assert not (root / "retry.mp4").exists(), "Failed render left destination file"
+            assert not list(root.glob(".oneg-tmp-*")), "Failed render left temp file"
+            r = sp.run([oneg_bin, "render", "-", "retry.mp4"], input=retry_proj, cwd=root, capture_output=True, text=True)
+            assert r.returncode == 0 and (root / "retry.mp4").stat().st_size > 0, (r.returncode, r.stdout)
+
+        # Font env override when binary is copied away from repo fonts/
+        if os.name == "posix":
+            import shutil
+            iso = root / "isolated"
+            iso.mkdir()
+            copied = iso / "oneg"
+            shutil.copy2(oneg_bin, copied)
+            title_proj = json.dumps({"clips":[{"src":str(root / "b.mp4"),"graphic":"title","text":"HI","end_ms":500}]})
+            r = sp.run([str(copied), "plan", "-"], input=title_proj, cwd=iso, capture_output=True, text=True)
+            assert r.returncode == 2 and "checked:" in r.stdout, (r.returncode, r.stdout)
+            env_font = {**os.environ, "ONEG_FONT": str(home / "fonts" / "Sanguine.ttf")}
+            r = sp.run([str(copied), "plan", "-"], input=title_proj, cwd=iso, env=env_font, capture_output=True, text=True)
+            assert r.returncode == 0, (r.returncode, r.stdout)
+
+        # Declick default backwards compatibility and active mode
+        plan_default = call("plan", project=project)
+        plan_zero = call("plan", project={**project, "declick_ms": 0})
+        plan_declick = call("plan", project={**project, "declick_ms": 10})
+        assert plan_default["args"] == plan_zero["args"]
+        assert "afade=" not in " ".join(plan_default["args"])
+        assert "afade=" in " ".join(plan_declick["args"])
+        call("render", project={**project, "declick_ms": 10}, output="declick.mp4")
+        assert call("verify", src="declick.mp4", project={**project, "declick_ms": 10})["ok"]
+
         print("PASS: MCP, edits, stream timing, graphics, sheet, scene cut, validation")
     finally:
         server.stdin.close()

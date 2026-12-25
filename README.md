@@ -6,12 +6,14 @@ A local video editor for agents and people. Blood compiles a JSON timeline into 
 
 ## Start
 
-Install [Blood 0.0.19](https://github.com/anomalyco/blood), a compatible Clang and FFmpeg with ffprobe, libx264, AAC, drawtext, gradients and FreeType. Keep fonts/Sanguine.ttf next to the binary inside its fonts folder. Studio loads the bundled WOFF2. Both come from [Sanguine](https://github.com/MBemera/sanguine/tree/2c7fbee4d7187abb6f55f4a47c5fd37ff85327b1) under the [MIT licence](fonts/LICENSE). Python 3.10+ is only needed for the optional bridges and integration tests. Tested on Linux x86-64.
+Install [Blood 0.0.19](https://github.com/anomalyco/blood), a compatible Clang and FFmpeg with ffprobe, libx264, AAC, drawtext, gradients and FreeType. Keep `fonts/Sanguine.ttf` next to the binary inside its `fonts` folder, install it under `share/oneg/fonts/`, or point `ONEG_FONT` at the `.ttf` file. Studio loads the bundled WOFF2. Both come from [Sanguine](https://github.com/MBemera/sanguine/tree/2c7fbee4d7187abb6f55f4a47c5fd37ff85327b1) under the [MIT licence](fonts/LICENSE). Python 3.10+ is only needed for the optional bridges and integration tests. Tested on Linux x86-64.
 
 ```sh
 blood build --release --opt z -o oneg
 python3 studio.py /path/to/footage
 ```
+
+Run `oneg --help` (`help`, `-h`), `oneg --version` (`version`, `-V`), or `python3 studio.py --help` for usage.
 
 Studio opens on loopback. Choose a trusted media folder. Import copies files into it and refuses name collisions. Click a thumbnail to append the whole video or choose Detect scenes to add individual shots. Click the ruler to seek, press S to split, use arrows to step and Space to play. Use Clip for in/out points, speed, volume and overlays. Use Output for frame size, frame rate and encoder. Move clips, duplicate, delete or undo. Save downloads the editable timeline. Put it beside the footage for CLI use.
 
@@ -32,7 +34,7 @@ oneg render cut.json final.mp4
 oneg probe final.mp4
 ```
 
-For existing footage use `oneg scenes take.mp4 > shots.json` to find hard cuts with a downscaled pass. Review the proposed boundaries. The detector uses a fixed 0.32 threshold, ignores cuts within 200 ms of the previous cut and stops adding boundaries after 63. It can miss gradual changes. Use `oneg plan -` to validate piped JSON. Commands write JSON to stdout, with exit 2 on handled failures.
+For existing footage use `oneg scenes take.mp4 [THRESHOLD] > shots.json` to find hard cuts with a downscaled pass. Review the proposed boundaries. The detector defaults to a 0.32 threshold (pass a value strictly between 0 and 1, such as `0.1`, to tune sensitivity), ignores cuts within 200 ms of the previous cut and stops adding boundaries after 63. It can miss gradual changes. Use `oneg plan -` to validate piped JSON. Commands write JSON to stdout, with exit 2 on handled failures.
 
 ```json
 {
@@ -56,8 +58,9 @@ For existing footage use `oneg scenes take.mp4 > shots.json` to find hard cuts w
 | style | Sanguine classic, bold, italic or bolditalic |
 | cues | Up to 128 across the sequence, in source milliseconds. Order by time without overlap within a clip. |
 | encoder | cpu, nvenc or videotoolbox. Hardware modes require a compatible FFmpeg build, driver and device. |
+| declick_ms | Optional audio boundary micro-fade in milliseconds (0–100, default 0). |
 
-Blood caches probe results per project invocation. Each clip seeks at input. The graph normalises stereo to 48 kHz and supplies silence when needed. Preview halves standard dimensions. Plan reports intended duration, rounded down to milliseconds per clip. Frame rounding and source timestamps can affect actual durations. Check the final streams. This is a single-track hard-cut editor with one preset graphic per clip. It has no multitrack audio mixer. Use new output paths. A failed direct CLI encode may leave a partial file.
+Blood caches probe results per project invocation, reads display-matrix rotation (and legacy `rotate` tags) during `probe`, and applies orientation filters before scaling. Each clip seeks at input. The graph normalises stereo to 48 kHz and supplies silence when needed. Preview halves standard dimensions. Plan reports intended duration, rounded down to milliseconds per clip. Frame rounding and source timestamps can affect actual durations. Check the final streams. This is a single-track hard-cut editor with one preset graphic per clip. It has no multitrack audio mixer. Use new output paths. Direct CLI outputs (`render`, `preview`, `plate`, `sheet`) write to a sibling temporary file and publish atomically without overwriting existing files.
 
 ## Sanguine
 
