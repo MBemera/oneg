@@ -4,18 +4,14 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 import workflow, captions
 import sqlite3
-import json, mimetypes, os, re, shutil, subprocess, sys, tempfile, threading, webbrowser
+import argparse, json, mimetypes, os, re, shutil, subprocess, sys, tempfile, threading, webbrowser
 
 HOME = Path(__file__).resolve().parent
-BIN = HOME / "oneg"
-MEDIA = {".mp4", ".m4v", ".webm", ".mov", ".mkv"}
 jobs = threading.BoundedSemaphore(1)
 
 
 def source(name):
-    p = Path(name)
-    return (p.name == name and p.suffix.lower() in MEDIA
-            and not p.is_symlink() and p.is_file() and not name.startswith("."))
+    return workflow.is_local_media(name)
 
 
 class Studio(BaseHTTPRequestHandler):
@@ -40,7 +36,7 @@ class Studio(BaseHTTPRequestHandler):
         if route == "/Sanguine.woff2":
             return self.reply((HOME/"fonts"/"Sanguine.woff2").read_bytes(),mime="font/woff2")
         if route == "/graphics":
-            return self.reply(subprocess.check_output([BIN, "graphics"]))
+            return self.reply(subprocess.check_output([workflow.BIN, "graphics"]))
         if route == "/bin":
             return self.reply(sorted(n for n in os.listdir() if source(n)))
         name = unquote(route.removeprefix("/media/"))
@@ -98,7 +94,7 @@ class Studio(BaseHTTPRequestHandler):
             if self.path.startswith("/import/"):
                 name = unquote(self.path[8:])
                 if (Path(name).name != name or name.startswith(".") or ":" in name
-                        or Path(name).suffix.lower() not in MEDIA or length <= 0):
+                        or Path(name).suffix.lower() not in workflow.MEDIA or length <= 0):
                     raise ValueError("Choose a video file")
                 with tempfile.TemporaryDirectory(dir=".") as folder:
                     tmp = Path(folder) / "upload"
@@ -115,8 +111,10 @@ class Studio(BaseHTTPRequestHandler):
                 name = json.loads(self.rfile.read(length))["src"]
                 if not source(name):
                     raise ValueError("Select local media")
-                proc = subprocess.run([BIN, "scenes", name], capture_output=True)
-                return self.reply(proc.stdout, 400 if proc.returncode else 200)
+                proc = subprocess.run([workflow.BIN, "scenes", name], capture_output=True)
+                if proc.returncode:
+                    return self.reply({"error": workflow.extract_error(proc.stdout, proc.stderr)}, 400)
+                return self.reply(proc.stdout, 200)
             if self.path not in ("/plan", "/render", "/preview") or not 0 < length <= 262144:
                 return self.send_error(400)
             body = self.rfile.read(length)
@@ -125,13 +123,17 @@ class Studio(BaseHTTPRequestHandler):
                 if not source(clip["src"]):
                     raise ValueError("Missing media in the open folder")
             with tempfile.TemporaryDirectory(dir=".") as folder:
-                cmd = [BIN, self.path[1:], "-"]
+                cmd = [workflow.BIN, self.path[1:], "-"]
                 out = Path(folder) / "cut.mp4"
                 if self.path != "/plan":
                     cmd.append(out)
                 proc = subprocess.run(cmd, input=body, capture_output=True)
-                if proc.returncode or self.path == "/plan":
-                    return self.reply(proc.stdout or b'{"error":"Engine failed"}', 400 if proc.returncode else 200)
+                if proc.returncode:
+                    return self.reply({"error": workflow.extract_error(proc.stdout, proc.stderr)}, 400)
+                if self.path == "/plan":
+                    return self.reply(proc.stdout, 200)
+                if not out.is_file() or out.stat().st_size == 0:
+                    return self.reply({"error": "Engine produced no output"}, 400)
                 self.send_response(200)
                 self.send_header("Content-Type", "video/mp4")
                 self.send_header("Content-Length", str(out.stat().st_size))
@@ -147,9 +149,15 @@ class Studio(BaseHTTPRequestHandler):
 
 
 if __name__ == "__main__":
-    if not BIN.is_file():
-        sys.exit("Build first with blood build --release -o oneg")
-    os.chdir(sys.argv[1] if len(sys.argv) > 1 else ".")
+    parser = argparse.ArgumentParser(description="Start the local oneg Studio web UI for a media folder.")
+    parser.add_argument("folder", nargs="?", default=".", help="Media folder to open (default: current directory)")
+    args = parser.parse_args()
+    if not workflow.BIN.is_file():
+        sys.exit("Build first with blood build --release --opt z -o oneg")
+    folder = Path(args.folder)
+    if not folder.is_dir():
+        sys.exit(f"Media folder not found: {args.folder}")
+    os.chdir(folder)
     server = ThreadingHTTPServer(("127.0.0.1", 0), Studio)
     host = f"127.0.0.1:{server.server_port}"
     url = "http://" + host
