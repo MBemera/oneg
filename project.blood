@@ -1,0 +1,109 @@
+namespace oneg
+
+@derive(std.Json)
+struct Clip {
+    src: str,
+    start_ms: u64 = 0,
+    end_ms: u64 = 0,
+    speed: u64 = 100,
+    volume: u64 = 100,
+    look: str = "clean",
+    graphic: str = "none",
+    text: str = "",
+    style: str = "classic",
+    cues: Vec<Cue> = [],
+}
+
+@derive(std.Json)
+struct Project {
+    clips: Vec<Clip>,
+    width: u64 = 1280,
+    height: u64 = 720,
+    fps: u64 = 30,
+    encoder: str = "cpu",
+    declick_ms: u64 = 0,
+}
+
+@derive(std.Json, Copy)
+struct Shot {
+    index: u64,
+    offset_ms: u64,
+    source_end_ms: u64,
+    duration_ms: u64,
+    audio: bool,
+}
+
+@derive(std.Json)
+struct Plan {
+    shots: Vec<Shot>,
+    duration_ms: u64,
+    args: Vec<str>,
+}
+
+enum StrictResult {
+    Ok,
+    Duplicate(str),
+    Unknown,
+}
+
+fn read_project(path: str) -> str needs { std.sys.Fs, std.sys.Stdio } fails { std.sys.IoError, std.Malformed } {
+    if path != "-" { return std.sys.Fs.read_text(path)? }
+    let b = std.bytes.Bytes.new()
+    while std.sys.Stdio.read_in(mut b)? > 0 {}
+    b.to_str()?
+}
+
+fn check_fields(mut cur: std.json.Cursor, allowed: Vec<str>) -> StrictResult fails { std.json.Bad } {
+    let seen = Vec.new<str>()
+    while (cur.next_field()?) is .Some(field) {
+        let matched = for key in allowed {
+            if field.key_eq(key) {
+                if seen.contains(key) { return StrictResult.Duplicate(key.clone()) }
+                seen.push(key.clone())
+                break true
+            }
+        } else { false }
+        if !matched { return StrictResult.Unknown }
+    }
+    StrictResult.Ok
+}
+
+fn strict_check(raw: str) -> StrictResult fails { std.json.Bad } {
+    let bytes = std.bytes.of_str(raw)
+    let root = std.json.Cursor.new(bytes)
+    let root_res = check_fields(mut root, ["width","height","fps","clips","encoder","declick_ms"])?
+    if !(root_res is .Ok) { return root_res }
+    let root2 = std.json.Cursor.new(bytes)
+    let clips = root2.field("clips")?
+    while (clips.next_elem()?) is .Some(item) {
+        let clip = item
+        let clip_res = check_fields(mut clip, ["src","start_ms","end_ms","look","volume","speed","graphic","text","style","cues"])?
+        if !(clip_res is .Ok) { return clip_res }
+        let clip2 = item
+        if (clip2.get_field("cues")?) is .Some(list) {
+            let cues = list
+            while (cues.next_elem()?) is .Some(entry) {
+                let cue = entry
+                let cue_res = check_fields(mut cue, ["start_ms","end_ms","text","style","motion","color","position"])?
+                if !(cue_res is .Ok) { return cue_res }
+            }
+        }
+    }
+    StrictResult.Ok
+}
+
+test "minimal project defaults" {
+    let p = std.json.decode<Project>(r#"{"clips":[{"src":"a.mp4"}]}"#)?
+    assert p.fps == 30
+    assert p.declick_ms == 0
+    assert p.clips[0].speed == 100
+}
+
+test "reject typos and duplicates" {
+    let dup = strict_check(r#"{"clips":[{"src":"x","volume":50,"volume":80}]}"#)?
+    assert dup is .Duplicate(_)
+    let unk = strict_check(r#"{"clips":[{"src":"x","vol":20}]}"#)?
+    assert unk is .Unknown
+    let ok = strict_check(r#"{"declick_ms":10,"clips":[{"src":"x"}]}"#)?
+    assert ok is .Ok
+}

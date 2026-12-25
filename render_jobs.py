@@ -44,8 +44,10 @@ def _run(job, body):
                 if job["state"]=="cancelling":
                     job.update(state="cancelled")
                 elif proc.returncode:
-                    job.update(state="failed",error=(out or err).decode(errors="replace")[:1500])
+                    job.update(state="failed",error=workflow.extract_error(out,err,limit=1500))
                 else:
+                    if not path.is_file() or path.stat().st_size==0:
+                        raise ValueError("Engine produced no output")
                     result=json.loads(out)
                     os.link(path,job["output"])
                     job.update(state="complete",duration_ms=result["duration_ms"])

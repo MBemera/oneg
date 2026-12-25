@@ -14,12 +14,36 @@ MEDIA = {".mp4", ".mov", ".m4v", ".mkv", ".webm"}
 DEFAULTS = dict(start_ms=0, end_ms=0, speed=100, volume=100, look="clean", graphic="none", text="", style="classic", cues=[])
 
 
-def local(name, extensions=MEDIA):
+def is_local_media(name, extensions=MEDIA):
+    if not isinstance(name, str) or not name or name.startswith(".") or ":" in name:
+        return False
     path = Path(name)
-    if (name != path.name or name.startswith(".") or ":" in name or path.is_symlink()
-            or path.suffix.lower() not in extensions or not path.is_file()):
+    return (name == path.name and path.suffix.lower() in extensions
+            and not path.is_symlink() and path.is_file())
+
+
+def local(name, extensions=MEDIA):
+    if not is_local_media(name, extensions):
         raise ValueError("Choose an existing file in the media folder")
-    return path.resolve()
+    return Path(name).resolve()
+
+
+def extract_error(stdout, stderr=b"", fallback="Engine failed", limit=1500):
+    out = stdout.decode(errors="replace").strip() if isinstance(stdout, (bytes, bytearray)) else str(stdout or "").strip()
+    err = stderr.decode(errors="replace").strip() if isinstance(stderr, (bytes, bytearray)) else str(stderr or "").strip()
+    msg = ""
+    if out:
+        try:
+            data = json.loads(out)
+            if isinstance(data, dict) and data.get("error"):
+                msg = str(data["error"]).strip()
+        except ValueError:
+            pass
+        if not msg:
+            msg = out
+    if err and err not in msg:
+        msg = f"{msg}: {err}" if msg else err
+    return (msg or fallback)[:limit]
 
 
 def number(n, low, high):
@@ -31,7 +55,7 @@ def number(n, low, high):
 def run(cmd, body=b""):
     p = subprocess.run(cmd, input=body, capture_output=True)
     if p.returncode:
-        raise ValueError((p.stderr or p.stdout).decode(errors="replace")[:1000])
+        raise ValueError(extract_error(p.stdout, p.stderr))
     return p
 
 
@@ -46,7 +70,7 @@ def engine(op, project, *args):
 
 def normalize(project):
     plan = engine("plan", project)
-    out = dict(width=1280, height=720, fps=30, encoder="cpu")
+    out = dict(width=1280, height=720, fps=30, encoder="cpu", declick_ms=0)
     out.update(project)
     out["clips"] = [{**DEFAULTS, **clip, "end_ms": shot["source_end_ms"]}
                     for clip, shot in zip(project["clips"], plan["shots"])]
@@ -183,7 +207,7 @@ def compare(left,right):
                   if old.get(key)!=new.get(key)}
         if fields:
             diff.append(dict(index=i,fields=fields))
-    settings = {k:[a[k],b[k]] for k in ("width","height","fps","encoder") if a[k]!=b[k]}
+    settings = {k:[a[k],b[k]] for k in ("width","height","fps","encoder","declick_ms") if a[k]!=b[k]}
     return dict(before_ms=before,after_ms=after,changes=diff,settings=settings)
 
 

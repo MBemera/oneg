@@ -25,9 +25,9 @@ fn graphic(c: Clip, span: u64, font: str) -> str needs { std.sys.Process, std.sy
 }
 
 // Three-second, reusable title plates. Keep external input out of the filter grammar.
-fn plate(style: str, title: str, dest: str) needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } {
+fn plate(style: str, title: str, dest: str) needs { std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Fs } {
     if title.trim().is_empty() { stop("Use 1..48 plain title characters") }
-    if !dest.ends_with(".mp4") || (std.sys.Fs.exists(dest) ?? true) { stop("Choose a new .mp4 file") }
+    if !dest.ends_with(".mp4") || (std.sys.Fs.exists(local(dest)) ?? true) { stop("Choose a new .mp4 file") }
     let font = font_file()
     let display = glyphs(title, "bolditalic")
     let pattern = match style {
@@ -39,7 +39,7 @@ fn plate(style: str, title: str, dest: str) needs { std.sys.Process, std.sys.Std
     }
     let src = "gradients=s=1280x720:r=30:d=3:seed=7:x0=390:y0=180:x1=1140:y1=620:n=4:speed=0.07:$pattern"
     let vf = "drawbox=x=94:y=280:w=62:h=11:c=0xff263a:t=fill,drawtext=fontfile='$font':expansion=none:text='$display':fontcolor=white:fontsize='min(159,1440/${title.len()})':x=88:y='325+64*pow(max(0,1-t*2.5),3)':alpha='min(1,t*4)',fade=in:d=0.18,fade=out:st=2.65:d=0.35,format=yuv420p"
-    let _ = run("ffmpeg", ["-v","error","-n","-nostdin","-f","lavfi","-i",src,"-vf",vf,
-        "-an","-c:v","libx264","-threads","4","-preset","veryfast","-crf","18","-movflags","+faststart",local(dest)])
+    run_atomic(dest, ".mp4", ["-v","error","-n","-nostdin","-f","lavfi","-i",src,"-vf",vf,
+        "-an","-c:v","libx264","-threads","4","-preset","veryfast","-crf","18","-movflags","+faststart","-f","mp4"])
     say("{\"src\":${std.json.encode(dest)},\"duration_ms\":3000}")
 }

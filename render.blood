@@ -1,0 +1,113 @@
+namespace oneg
+
+fn build(p: Project, draft: bool) -> Plan needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+    if p.clips.is_empty() || p.clips.len() > 64 { stop("Expected 1 to 64 clips") }
+    if p.width < 16 || p.height < 16 || p.width > 4096 || p.height > 4096 ||
+        p.width % 2 != 0 || p.height % 2 != 0 || p.fps < 1 || p.fps > 60 {
+        stop("Use even dimensions 16..4096 and fps 1..60")
+    }
+    if p.declick_ms > 100 { stop("Use declick_ms 0..100") }
+    let w = p.width
+    let h = p.height
+    if draft && w >= 64 && h >= 64 {
+        w = w / 4 * 2
+        h = h / 4 * 2
+    }
+    let args: Vec<str> = ["-v","error","-nostdin","-n","-xerror","-filter_complex_threads","2"]
+    let graph = ""
+    let pairs = ""
+    let shots = Vec.new<Shot>()
+    let total: u64 = 0
+    let cache = Map.new<str,str>()
+    let font = ""
+    let cue_count: u64 = 0
+    for c in p.clips {
+        cue_count += c.cues.len()
+        if cue_count > 128 { stop("Use at most 128 source cues per project") }
+        if font.is_empty() && (!c.cues.is_empty() || c.graphic == "title" || c.graphic == "lower" || c.graphic == "stamp") {
+            font = font_file()
+        }
+        let i = shots.len()
+        if c.speed < 50 || c.speed > 200 || c.volume > 400 {
+            stop("Clip $i requires speed 50..200 and volume 0..400")
+        }
+        let fx = match c.look {
+            "clean" => "",
+            "mono" => "hue=s=0,",
+            "mirror" => "hflip,",
+            "punch" => "eq=contrast=1.12:saturation=1.25,",
+            _ => { stop("Unknown look at clip $i"); "" },
+        }
+        if !cache.contains(c.src) { cache.insert(c.src.clone(), probe(c.src)) }
+        let raw = cache.get(c.src) ?? ""
+        let info = std.json.decode<Info>(raw) ?? {
+            stop("Invalid probe result for clip $i")
+            return Plan { shots: [], duration_ms: 0, args: [] }
+        }
+        let video = false
+        let audio = false
+        let rot: i64 = 0
+        let duration = info.format.duration.clone()
+        for stream in info.streams {
+            if stream.codec_type == "video" && !video {
+                video = true
+                rot = stream_rotation(stream)
+                if !stream.duration.is_empty() { duration = stream.duration.clone() }
+            }
+            if stream.codec_type == "audio" { audio = true }
+        }
+        let seconds = std.num.parse_f64(duration) ?? 0.0
+        if !video || !(seconds > 0.0 && seconds <= 86400.0) { stop("Clip $i needs finite video up to 24 hours") }
+        let limit = (seconds * 1000.0 + 0.5).to_u64()
+        let end = if c.end_ms == 0 { limit } else { c.end_ms }
+        if end <= c.start_ms || end > limit { stop("Clip $i outside source (length ${limit}ms)") }
+        let len = end - c.start_ms
+        let span = len * 100 / c.speed
+        if span * p.fps < 1000 { stop("Clip $i shorter than one output frame") }
+        shots.push(Shot { index: i, source_end_ms: end, offset_ms: total, duration_ms: span, audio: audio })
+        total += span
+        for arg in ["-noautorotate","-protocol_whitelist","file","-threads","2","-ss","${c.start_ms}ms","-t","${len}ms","-i",local(c.src)] {
+            args.push(arg.clone())
+        }
+        let orient = if rot != 0 {
+            "${rotation_filter(rot)}sidedata=mode=delete:type=DISPLAYMATRIX,"
+        } else {
+            ""
+        }
+        graph.push("[$i:v:0]${orient}setpts=(PTS-STARTPTS)*100/${c.speed},fps=${p.fps},scale=$w:$h:force_original_aspect_ratio=decrease,pad=$w:$h:(ow-iw)/2:(oh-ih)/2,setsar=1,${fx}format=yuv420p,tpad=stop_mode=clone:stop_duration=1,trim=duration=${span}ms,${graphic(c, span, font)}${typeset(c, end, font)}null[v$i];")
+        if audio && c.volume > 0 {
+            graph.push("[$i:a:0]asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,atempo=${c.speed.to_f64()/100.0},volume=${c.volume}/100,apad,")
+            if p.declick_ms > 0 {
+                let fade_ms = std.num.min(p.declick_ms, span / 2)
+                if fade_ms > 0 {
+                    let d = fade_ms.to_f64() / 1000.0
+                    let out_st = (span - fade_ms).to_f64() / 1000.0
+                    graph.push("atrim=duration=${span}ms,afade=t=in:st=0:d=$d,afade=t=out:st=$out_st:d=$d[a$i];")
+                } else {
+                    graph.push("atrim=duration=${span}ms[a$i];")
+                }
+            } else {
+                graph.push("atrim=duration=${span}ms[a$i];")
+            }
+        } else {
+            graph.push("anullsrc=r=48000:cl=stereo,atrim=duration=${span}ms[a$i];")
+        }
+        pairs.push("[v$i][a$i]")
+    }
+    graph.push("${pairs}concat=n=${shots.len()}:v=1:a=1[v][a]")
+    if graph.len() > 120000 { stop("Filter graph too long. Render shorter sequences") }
+    let preset = if draft { "ultrafast" } else { "veryfast" }
+    let quality = if draft { "28" } else { "18" }
+    for arg in ["-filter_complex",graph,"-map","[v]","-map","[a]"] { args.push(arg.clone()) }
+    let codec: Vec<str> = match p.encoder {
+        "cpu" => ["-c:v","libx264","-threads","4","-preset",preset,"-crf",quality],
+        "nvenc" => ["-c:v","h264_nvenc","-preset","p4","-rc","vbr","-cq",quality,"-b:v","0"],
+        "videotoolbox" => ["-c:v","h264_videotoolbox","-b:v","8M","-allow_sw","0"],
+        _ => { stop("Use cpu, nvenc or videotoolbox"); [] },
+    }
+    for arg in codec { args.push(arg.clone()) }
+    for arg in ["-c:a","aac","-movflags","+faststart","-f","mp4"] {
+        args.push(arg.clone())
+    }
+    Plan { shots: move shots, duration_ms: total, args: move args }
+}

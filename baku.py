@@ -64,6 +64,8 @@ with tempfile.TemporaryDirectory() as td:
                                     a.pod, "python3 -c " + shlex.quote(script)], stdin=f, stdout=out, check=True)
             else:
                 render(a.scene, out, a.first, a.last, a.device, a.samples)
+        if not path.is_file() or path.stat().st_size == 0:
+            raise ValueError("Baku produced no output")
         frames = subprocess.check_output(["ffprobe","-v","error","-select_streams","v:0",
             "-show_entries","stream=nb_frames","-of","csv=p=0",str(path.resolve())], text=True)
         if int(frames.strip()) != a.last - a.first + 1:
