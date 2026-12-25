@@ -12,16 +12,51 @@ struct Cue {
     color: str = "white",
 }
 
-fn font_file() -> str needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } {
-    let path = std.sys.Process.self_path() ?? ""
-    let parts = path.split("/")
-    let dir = std.text.join(parts.slice(0, parts.len() - 1), "/")
-    let font = "$dir/fonts/Sanguine.ttf"
-    if !(std.sys.Fs.exists(font) ?? false) { stop("Missing fonts/Sanguine.ttf beside oneg") }
-    if font.contains("'") || font.contains(":") || font.contains("\\") {
-        stop("Install oneg in a directory without quotes, colons or backslashes")
+fn font_path_safe(path: str) -> bool {
+    !path.is_empty() && !path.contains("'") && !path.contains(":") && !path.contains("\\")
+}
+
+fn font_file() -> str needs { std.sys.Env, std.sys.Process, std.sys.Stdio, std.sys.Fs } {
+    if (std.sys.Env.var("ONEG_FONT")) is .Some(env_font) {
+        let custom = env_font.trim()
+        if !custom.is_empty() {
+            if !(std.sys.Fs.exists(custom) ?? false) {
+                stop("Missing ONEG_FONT file: $custom")
+            }
+            if !font_path_safe(custom) {
+                stop("Font path cannot contain quotes, colons or backslashes")
+            }
+            return custom
+        }
     }
-    font
+    let candidates = Vec.new<str>()
+    let self_exe = std.sys.Process.self_path() ?? ""
+    if !self_exe.is_empty() {
+        let parts = self_exe.split("/")
+        if parts.len() > 1 {
+            let dir = std.text.join(parts.slice(0, parts.len() - 1), "/")
+            candidates.push("$dir/fonts/Sanguine.ttf")
+            if parts.len() > 2 {
+                let parent = std.text.join(parts.slice(0, parts.len() - 2), "/")
+                candidates.push("$parent/fonts/Sanguine.ttf")
+                candidates.push("$parent/share/oneg/fonts/Sanguine.ttf")
+            }
+        }
+    }
+    candidates.push("./fonts/Sanguine.ttf")
+    candidates.push("/usr/local/share/oneg/fonts/Sanguine.ttf")
+    candidates.push("/usr/share/oneg/fonts/Sanguine.ttf")
+    for font in candidates {
+        if std.sys.Fs.exists(font) ?? false {
+            if !font_path_safe(font) {
+                stop("Install oneg in a directory without quotes, colons or backslashes")
+            }
+            return font.clone()
+        }
+    }
+    let tried = std.text.join(candidates, ", ")
+    stop("Missing fonts/Sanguine.ttf (checked: $tried; or set ONEG_FONT)")
+    ""
 }
 
 fn base_glyph(style: str) -> u32 {
@@ -91,4 +126,9 @@ test "Sanguine private use blocks" {
     assert base_glyph("classic") == 0xe3e4
     assert base_glyph("bolditalic") + 94 == 0xe55f
     assert base_glyph("other") == 0
+    assert font_path_safe("/usr/share/oneg/fonts/Sanguine.ttf")
+    assert !font_path_safe("/tmp/a:b/Sanguine.ttf")
+    assert !font_path_safe("/tmp/a'b/Sanguine.ttf")
+    assert !font_path_safe("/tmp/a\\b/Sanguine.ttf")
+    assert !font_path_safe("")
 }

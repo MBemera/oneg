@@ -1,15 +1,25 @@
 namespace oneg
 
+fn parse_threshold(raw: str) -> Option<f64> {
+    let s = raw.trim()
+    if s.is_empty() { return Option.None }
+    let val = std.num.parse_f64(s) ?? { return Option.None }
+    if val > 0.0 && val < 1.0 { Option.Some(val) } else { Option.None }
+}
+
 // Sample low-resolution frames once. Return an editable project rather than exporting.
-fn scenes(path: str) -> Project needs { std.sys.Stdio, std.sys.Process } {
-    let cmd = std.sys.command("ffmpeg")
-    cmd.args = ["-hide_banner","-nostdin","-nostats","-protocol_whitelist","file","-i",local(path),
-                "-vf","scale=192:-2,select='gt(scene,0.32)',showinfo","-an","-f","null","-"]
-    let result = std.sys.Process.run_status(cmd) ?? {
-        stop("Cannot start ffmpeg")
-        return Project { clips: [] }
+fn scenes(path: str, threshold: f64) -> Project needs { std.sys.Stdio, std.sys.Process } {
+    let result = run_capture("ffmpeg", [
+        "-hide_banner","-nostdin","-nostats","-protocol_whitelist","file","-i",local(path),
+        "-vf","scale=192:-2,select='gt(scene,$threshold)',showinfo","-an","-f","null","-"
+    ])
+    if !result.ok {
+        if result.stderr.is_empty() {
+            stop("Scene detection failed")
+        } else {
+            stop("Scene detection failed: ${result.stderr}")
+        }
     }
-    if result.status != (std.sys.Exit.Code { code: 0 }) { stop("Scene detection failed") }
     let clips = Vec.new<Clip>()
     let start: u64 = 0
     for line in result.stderr.lines() {
@@ -28,4 +38,16 @@ fn scenes(path: str) -> Project needs { std.sys.Stdio, std.sys.Process } {
     }
     clips.push(Clip { src: path.clone(), start_ms: start })
     Project { clips: move clips }
+}
+
+test "parse scene threshold bounds" {
+    assert parse_threshold("0.1") is .Some(_)
+    assert parse_threshold("0.32") is .Some(_)
+    assert parse_threshold("0.99") is .Some(_)
+    assert parse_threshold("0") is .None
+    assert parse_threshold("1") is .None
+    assert parse_threshold("-0.1") is .None
+    assert parse_threshold("1.5") is .None
+    assert parse_threshold("abc") is .None
+    assert parse_threshold("") is .None
 }

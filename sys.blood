@@ -1,0 +1,114 @@
+namespace oneg
+
+fn say(s: str) needs { std.sys.Stdio } {
+    std.sys.Stdio.write_out("$s\n") ?? ()
+}
+
+fn stop(msg: str) needs { std.sys.Stdio, std.sys.Process } {
+    say("{\"ok\":false,\"error\":${std.json.encode(msg)}}")
+    std.sys.Process.exit(2)
+}
+
+struct CmdOutput {
+    ok: bool,
+    stdout: str,
+    stderr: str,
+}
+
+fn run_capture(name: str, move args: Vec<str>) -> CmdOutput needs { std.sys.Stdio, std.sys.Process } {
+    let cmd = std.sys.command(name)
+    cmd.args = move args
+    let out = std.sys.Process.run_status(cmd) ?? {
+        stop("Cannot run $name. Check PATH.")
+        return CmdOutput { ok: false, stdout: "", stderr: "" }
+    }
+    CmdOutput {
+        ok: out.status == (std.sys.Exit.Code { code: 0 }),
+        stdout: out.stdout.clone(),
+        stderr: out.stderr.trim(),
+    }
+}
+
+fn run(name: str, move args: Vec<str>) -> str needs { std.sys.Stdio, std.sys.Process } {
+    let out = run_capture(name, move args)
+    if !out.ok {
+        if out.stderr.is_empty() {
+            stop("$name failed")
+        } else {
+            stop("$name failed: ${out.stderr}")
+        }
+    }
+    out.stdout
+}
+
+fn local(path: str) -> str needs { std.sys.Stdio, std.sys.Process } {
+    if path.is_empty() || path.contains(":") || path.contains("\0") {
+        stop("Expected a local file path")
+    }
+    if path.starts_with("/") { path.clone() } else { "./$path" }
+}
+
+fn temp_output_path(dest: str, pid: u32, seed: u64, ext: str) -> str {
+    let parts = dest.split("/")
+    let name = ".oneg-tmp-${pid}-${seed}${ext}"
+    if parts.len() <= 1 {
+        return "./$name"
+    }
+    let dir = std.text.join(parts.slice(0, parts.len() - 1), "/")
+    if dir.is_empty() {
+        "/$name"
+    } else {
+        "$dir/$name"
+    }
+}
+
+fn run_atomic(dest: str, ext: str, move args: Vec<str>) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+    if !dest.ends_with(ext) {
+        stop("Output must end in $ext")
+    }
+    let output = local(dest)
+    if std.sys.Fs.exists(output) ?? false {
+        stop("Output exists. Choose a new file")
+    }
+    let pid = std.sys.Process.pid()
+    let (_, seed) = std.sys.Fs.temp_seed("oneg")
+    let tmp = temp_output_path(output, pid, seed, ext)
+    std.sys.Fs.remove(tmp) ?? ()
+    args.push(tmp.clone())
+    let out = run_capture("ffmpeg", move args)
+    if !out.ok {
+        std.sys.Fs.remove(tmp) ?? ()
+        if out.stderr.is_empty() {
+            stop("ffmpeg failed")
+        } else {
+            stop("ffmpeg failed: ${out.stderr}")
+        }
+    }
+    let st = std.sys.Fs.stat(tmp) ?? {
+        std.sys.Fs.remove(tmp) ?? ()
+        stop("ffmpeg produced no output")
+        return
+    }
+    if st.len == 0 {
+        std.sys.Fs.remove(tmp) ?? ()
+        stop("ffmpeg produced an empty output")
+        return
+    }
+    let linked = try {
+        std.sys.Fs.link_os(std.path.OsPath.from_str(tmp), std.path.OsPath.from_str(output))?
+        true
+    } catch {
+        std.sys.IoError { .. } => false
+    }
+    std.sys.Fs.remove(tmp) ?? ()
+    if !linked {
+        stop("Output exists. Choose a new file")
+    }
+}
+
+test "temp output path stays sibling with extension" {
+    assert temp_output_path("./out.mp4", 42u32, 9u64, ".mp4") == "./.oneg-tmp-42-9.mp4"
+    assert temp_output_path("/tmp/dir/out.mp4", 7u32, 3u64, ".mp4") == "/tmp/dir/.oneg-tmp-7-3.mp4"
+    assert temp_output_path("/out.jpg", 1u32, 2u64, ".jpg") == "/.oneg-tmp-1-2.jpg"
+    assert temp_output_path("out.mp4", 5u32, 6u64, ".mp4") == "./.oneg-tmp-5-6.mp4"
+}

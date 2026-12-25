@@ -1,0 +1,86 @@
+namespace oneg
+
+fn probe(path: str) -> str needs { std.sys.Stdio, std.sys.Process } {
+    run("ffprobe", ["-v","error","-protocol_whitelist","file","-show_entries",
+        "stream=codec_type,duration,width,height,codec_name,avg_frame_rate:stream_side_data=rotation:stream_tags=rotate:format=duration",
+        "-of","json",local(path)])
+}
+
+@derive(std.Json, Copy)
+struct SideData {
+    rotation: Option<f64> = Option.None,
+}
+
+@derive(std.Json)
+struct StreamTags {
+    rotate: str = "",
+}
+
+@derive(std.Json)
+struct Stream {
+    codec_type: str,
+    duration: str = "",
+    side_data_list: Vec<SideData> = [],
+    tags: StreamTags = StreamTags {},
+}
+
+@derive(std.Json)
+struct Format {
+    duration: str = "",
+}
+
+@derive(std.Json)
+struct Info {
+    streams: Vec<Stream>,
+    format: Format,
+}
+
+fn normalize_rotation(deg: i64) -> i64 {
+    let m = ((deg % 360) + 360) % 360
+    if m == 90 || m == 180 || m == 270 { m } else { 0 }
+}
+
+fn stream_rotation(stream: Stream) -> i64 {
+    for sd in stream.side_data_list {
+        if sd.rotation is .Some(val) {
+            let rounded = if val >= 0.0 { (val + 0.5).to_i64() } else { (val - 0.5).to_i64() }
+            return normalize_rotation(rounded)
+        }
+    }
+    if !stream.tags.rotate.is_empty() {
+        let raw = std.num.parse_f64(stream.tags.rotate.trim()) ?? 0.0
+        let cw = if raw >= 0.0 { (raw + 0.5).to_i64() } else { (raw - 0.5).to_i64() }
+        // Legacy rotate tag is clockwise; display matrix rotation is counter-clockwise.
+        return normalize_rotation(-cw)
+    }
+    0
+}
+
+fn rotation_filter(deg: i64) -> str {
+    match normalize_rotation(deg) {
+        90 => "transpose=2,",
+        180 => "hflip,vflip,",
+        270 => "transpose=1,",
+        _ => "",
+    }
+}
+
+test "rotation normalization and filter mapping" {
+    assert rotation_filter(0) == ""
+    assert rotation_filter(360) == ""
+    assert rotation_filter(90) == "transpose=2,"
+    assert rotation_filter(-270) == "transpose=2,"
+    assert rotation_filter(-90) == "transpose=1,"
+    assert rotation_filter(270) == "transpose=1,"
+    assert rotation_filter(180) == "hflip,vflip,"
+    assert rotation_filter(-180) == "hflip,vflip,"
+}
+
+test "stream rotation prefers display matrix then legacy tag" {
+    let s1 = std.json.decode<Stream>(r#"{"codec_type":"video","side_data_list":[{"rotation":90}]}"#)?
+    assert stream_rotation(s1) == 90
+    let s2 = std.json.decode<Stream>(r#"{"codec_type":"video","tags":{"rotate":"90"}}"#)?
+    assert stream_rotation(s2) == 270
+    let s3 = std.json.decode<Stream>(r#"{"codec_type":"video"}"#)?
+    assert stream_rotation(s3) == 0
+}

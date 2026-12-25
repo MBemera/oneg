@@ -1,0 +1,12 @@
+namespace oneg
+
+fn sheet(src: str, dest: str) needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } {
+    if !dest.ends_with(".jpg") { stop("Sheet output must end in .jpg") }
+    let info = std.json.decode<Info>(probe(src)) ?? { stop("Cannot inspect video"); return }
+    let seconds = std.num.parse_f64(info.format.duration) ?? 0.0
+    if !(seconds > 0.0 && seconds <= 86400.0) { stop("Expected a finite video") }
+    let step = seconds / 12.0
+    let vf = "setpts=PTS-STARTPTS,tpad=stop_mode=clone:stop_duration=$step,fps=12/$seconds:start_time=0,scale=320:180:force_original_aspect_ratio=decrease,pad=320:180:(ow-iw)/2:(oh-ih)/2,tile=4x3:padding=2"
+    run_atomic(dest, ".jpg", ["-v","error","-nostdin","-n","-protocol_whitelist","file","-i",local(src),"-vf",vf,"-frames:v","1","-q:v","3","-update","1"])
+    say("{\"ok\":true,\"interval_seconds\":$step,\"output\":${std.json.encode(dest)}}")
+}
