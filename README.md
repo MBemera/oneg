@@ -52,13 +52,13 @@ For existing footage use `oneg scenes take.mp4 [THRESHOLD] > shots.json` to find
 | width, height, fps | Even dimensions 16–4096, 1–60 fps. Fit and pad. Defaults to 1280×720 at 30. |
 | start_ms, end_ms | Source in/out. Defaults 0 and 0, where end 0 means through the end. |
 | speed, volume | Integer percentages. Speed 50–200, volume 0–400. Both default to 100. |
-| look | clean, mirror, mono, punch |
+| look | clean, mirror, mono, punch (shadow-preserving contrast and saturation boost) |
 | graphic | none, lower, title, stamp, frame, focus, flash, fade, letterbox |
 | text | Up to 48 printable ASCII characters |
 | style | Sanguine classic, bold, italic or bolditalic |
 | cues | Up to 128 across the sequence, in source milliseconds. Order by time without overlap within a clip. |
 | encoder | cpu, nvenc or videotoolbox. Hardware modes require a compatible FFmpeg build, driver and device. |
-| declick_ms | Optional audio boundary micro-fade in milliseconds (0–100, default 0). |
+| declick_ms | Optional audio boundary micro-fade in milliseconds (0–100, default 0). Skips the shared boundary between contiguous same-source clips with matching speed and audible volume so splits for overlays or looks do not dip audio. |
 
 Blood caches probe results per project invocation, reads display-matrix rotation (and legacy `rotate` tags) during `probe`, and applies orientation filters before scaling. Each clip seeks at input. The graph normalises stereo to 48 kHz and supplies silence when needed. Preview halves standard dimensions. Plan reports intended duration, rounded down to milliseconds per clip. Frame rounding and source timestamps can affect actual durations. Check the final streams. This is a single-track hard-cut editor with one preset graphic per clip. It has no multitrack audio mixer. Use new output paths. Direct CLI outputs (`render`, `preview`, `plate`, `sheet`) write to a sibling temporary file and publish atomically without overwriting existing files.
 

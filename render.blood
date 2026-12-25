@@ -1,5 +1,54 @@
 namespace oneg
 
+priv struct PreparedClip {
+    len: u64,
+    rot: i64,
+    fx: str,
+}
+
+priv fn look_filter(look: str, i: u64) -> str needs { std.sys.Stdio, std.sys.Process } {
+    match look {
+        "clean" => "",
+        "mono" => "hue=s=0,",
+        "mirror" => "hflip,",
+        "punch" => "curves=m='0/0 0.12/0.12 0.25/0.26 0.5/0.54 0.85/0.93 1/1',eq=saturation=1.25,",
+        _ => { stop("Unknown look at clip $i"); "" },
+    }
+}
+
+priv fn is_contiguous_join(a: Clip, a_end: u64, a_audio: bool, b: Clip, b_audio: bool) -> bool {
+    a.src == b.src &&
+        a_end == b.start_ms &&
+        a.speed == b.speed &&
+        a.volume == b.volume &&
+        a.volume > 0 &&
+        a_audio &&
+        b_audio
+}
+
+priv fn audio_filter(i: u64, speed: u64, volume: u64, span: u64, audio: bool, declick_ms: u64, fade_in: bool, fade_out: bool) -> str {
+    if !audio || volume == 0 {
+        return "anullsrc=r=48000:cl=stereo,atrim=duration=${span}ms[a$i];"
+    }
+    let tempo = if speed != 100 { "atempo=${speed.to_f64()/100.0}," } else { "" }
+    let out = "[$i:a:0]asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,${tempo}volume=${volume}/100,apad,atrim=duration=${span}ms"
+    if declick_ms > 0 && (fade_in || fade_out) {
+        let fade_ms = std.num.min(declick_ms, span / 2)
+        if fade_ms > 0 {
+            let d = fade_ms.to_f64() / 1000.0
+            if fade_in {
+                out.push(",afade=t=in:st=0:d=$d")
+            }
+            if fade_out {
+                let out_st = (span - fade_ms).to_f64() / 1000.0
+                out.push(",afade=t=out:st=$out_st:d=$d")
+            }
+        }
+    }
+    out.push("[a$i];")
+    out
+}
+
 fn build(p: Project, draft: bool) -> Plan needs { std.sys.Env, std.sys.Fs, std.sys.Stdio, std.sys.Process } {
     if p.clips.is_empty() || p.clips.len() > 64 { stop("Expected 1 to 64 clips") }
     if p.width < 16 || p.height < 16 || p.width > 4096 || p.height > 4096 ||
@@ -15,8 +64,10 @@ fn build(p: Project, draft: bool) -> Plan needs { std.sys.Env, std.sys.Fs, std.s
     }
     let args: Vec<str> = ["-v","error","-nostdin","-n","-xerror","-filter_complex_threads","2"]
     let graph = ""
-    let pairs = ""
+    let v_inputs = ""
+    let a_inputs = ""
     let shots = Vec.new<Shot>()
+    let prepared = Vec.new<PreparedClip>()
     let total: u64 = 0
     let cache = Map.new<str,str>()
     let font = ""
@@ -31,13 +82,7 @@ fn build(p: Project, draft: bool) -> Plan needs { std.sys.Env, std.sys.Fs, std.s
         if c.speed < 50 || c.speed > 200 || c.volume > 400 {
             stop("Clip $i requires speed 50..200 and volume 0..400")
         }
-        let fx = match c.look {
-            "clean" => "",
-            "mono" => "hue=s=0,",
-            "mirror" => "hflip,",
-            "punch" => "eq=contrast=1.12:saturation=1.25,",
-            _ => { stop("Unknown look at clip $i"); "" },
-        }
+        let fx = look_filter(c.look, i)
         if !cache.contains(c.src) { cache.insert(c.src.clone(), probe(c.src)) }
         let raw = cache.get(c.src) ?? ""
         let info = std.json.decode<Info>(raw) ?? {
@@ -65,36 +110,29 @@ fn build(p: Project, draft: bool) -> Plan needs { std.sys.Env, std.sys.Fs, std.s
         let span = len * 100 / c.speed
         if span * p.fps < 1000 { stop("Clip $i shorter than one output frame") }
         shots.push(Shot { index: i, source_end_ms: end, offset_ms: total, duration_ms: span, audio: audio })
+        prepared.push(PreparedClip { len: len, rot: rot, fx: move fx })
         total += span
-        for arg in ["-noautorotate","-protocol_whitelist","file","-threads","2","-ss","${c.start_ms}ms","-t","${len}ms","-i",local(c.src)] {
+    }
+    for shot in shots {
+        let i = shot.index
+        let c = p.clips[i]
+        let prep = prepared[i]
+        for arg in ["-noautorotate","-protocol_whitelist","file","-threads","2","-ss","${c.start_ms}ms","-t","${prep.len}ms","-i",local(c.src)] {
             args.push(arg.clone())
         }
-        let orient = if rot != 0 {
-            "${rotation_filter(rot)}sidedata=mode=delete:type=DISPLAYMATRIX,"
+        let orient = if prep.rot != 0 {
+            "${rotation_filter(prep.rot)}sidedata=mode=delete:type=DISPLAYMATRIX,"
         } else {
             ""
         }
-        graph.push("[$i:v:0]${orient}setpts=(PTS-STARTPTS)*100/${c.speed},fps=${p.fps},scale=$w:$h:force_original_aspect_ratio=decrease,pad=$w:$h:(ow-iw)/2:(oh-ih)/2,setsar=1,${fx}format=yuv420p,tpad=stop_mode=clone:stop_duration=1,trim=duration=${span}ms,${graphic(c, span, font)}${typeset(c, end, font)}null[v$i];")
-        if audio && c.volume > 0 {
-            graph.push("[$i:a:0]asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,atempo=${c.speed.to_f64()/100.0},volume=${c.volume}/100,apad,")
-            if p.declick_ms > 0 {
-                let fade_ms = std.num.min(p.declick_ms, span / 2)
-                if fade_ms > 0 {
-                    let d = fade_ms.to_f64() / 1000.0
-                    let out_st = (span - fade_ms).to_f64() / 1000.0
-                    graph.push("atrim=duration=${span}ms,afade=t=in:st=0:d=$d,afade=t=out:st=$out_st:d=$d[a$i];")
-                } else {
-                    graph.push("atrim=duration=${span}ms[a$i];")
-                }
-            } else {
-                graph.push("atrim=duration=${span}ms[a$i];")
-            }
-        } else {
-            graph.push("anullsrc=r=48000:cl=stereo,atrim=duration=${span}ms[a$i];")
-        }
-        pairs.push("[v$i][a$i]")
+        graph.push("[$i:v:0]${orient}setpts=(PTS-STARTPTS)*100/${c.speed},fps=${p.fps},scale=$w:$h:force_original_aspect_ratio=decrease,pad=$w:$h:(ow-iw)/2:(oh-ih)/2,setsar=1,${prep.fx}format=yuv420p,tpad=stop_mode=clone:stop_duration=1,trim=duration=${shot.duration_ms}ms,${graphic(c, shot.duration_ms, font)}${typeset(c, shot.source_end_ms, font)}null[v$i];")
+        let fade_in = p.declick_ms > 0 && (i == 0 || !is_contiguous_join(p.clips[i - 1], shots[i - 1].source_end_ms, shots[i - 1].audio, c, shot.audio))
+        let fade_out = p.declick_ms > 0 && (i + 1 == shots.len() || !is_contiguous_join(c, shot.source_end_ms, shot.audio, p.clips[i + 1], shots[i + 1].audio))
+        graph.push(audio_filter(i, c.speed, c.volume, shot.duration_ms, shot.audio, p.declick_ms, fade_in, fade_out))
+        v_inputs.push("[v$i]")
+        a_inputs.push("[a$i]")
     }
-    graph.push("${pairs}concat=n=${shots.len()}:v=1:a=1[v][a]")
+    graph.push("${v_inputs}concat=n=${shots.len()}:v=1:a=0[v];${a_inputs}concat=n=${shots.len()}:v=0:a=1[a]")
     if graph.len() > 120000 { stop("Filter graph too long. Render shorter sequences") }
     let preset = if draft { "ultrafast" } else { "veryfast" }
     let quality = if draft { "28" } else { "18" }
@@ -110,4 +148,53 @@ fn build(p: Project, draft: bool) -> Plan needs { std.sys.Env, std.sys.Fs, std.s
         args.push(arg.clone())
     }
     Plan { shots: move shots, duration_ms: total, args: move args }
+}
+
+test "contiguous join detection" {
+    let a = Clip { src: "a.mp4", start_ms: 0, end_ms: 1000, speed: 100, volume: 100, look: "clean" }
+    let b = Clip { src: "a.mp4", start_ms: 1000, end_ms: 2000, speed: 100, volume: 100, look: "punch", graphic: "lower" }
+    assert is_contiguous_join(a, 1000, true, b, true)
+    // Different source
+    let diff_src = Clip { src: "b.mp4", start_ms: 1000, end_ms: 2000 }
+    assert !is_contiguous_join(a, 1000, true, diff_src, true)
+    // Gap / non-contiguous time
+    let gap = Clip { src: "a.mp4", start_ms: 1100, end_ms: 2000 }
+    assert !is_contiguous_join(a, 1000, true, gap, true)
+    // Speed change
+    let diff_speed = Clip { src: "a.mp4", start_ms: 1000, end_ms: 2000, speed: 120 }
+    assert !is_contiguous_join(a, 1000, true, diff_speed, true)
+    // Volume change
+    let diff_vol = Clip { src: "a.mp4", start_ms: 1000, end_ms: 2000, volume: 80 }
+    assert !is_contiguous_join(a, 1000, true, diff_vol, true)
+    // Muted or silent
+    let muted_a = Clip { src: "a.mp4", start_ms: 0, end_ms: 1000, volume: 0 }
+    let muted_b = Clip { src: "a.mp4", start_ms: 1000, end_ms: 2000, volume: 0 }
+    assert !is_contiguous_join(muted_a, 1000, true, muted_b, true)
+    assert !is_contiguous_join(a, 1000, false, b, true)
+    assert !is_contiguous_join(a, 1000, true, b, false)
+}
+
+test "audio filter omits atempo at speed 100 and respects fade flags" {
+    let normal = audio_filter(0, 100, 100, 1000, true, 0, false, false)
+    assert !normal.contains("atempo=")
+    assert !normal.contains("afade=")
+    let fast = audio_filter(0, 150, 100, 1000, true, 0, false, false)
+    assert fast.contains("atempo=1.5,")
+    let fade_in_only = audio_filter(0, 100, 100, 1000, true, 10, true, false)
+    assert fade_in_only.contains("afade=t=in:")
+    assert !fade_in_only.contains("afade=t=out:")
+    let fade_out_only = audio_filter(1, 100, 100, 1000, true, 10, false, true)
+    assert !fade_out_only.contains("afade=t=in:")
+    assert fade_out_only.contains("afade=t=out:")
+    let middle = audio_filter(1, 100, 100, 1000, true, 10, false, false)
+    assert !middle.contains("afade=")
+    let both = audio_filter(0, 100, 100, 1000, true, 10, true, true)
+    assert both.contains("afade=t=in:")
+    assert both.contains("afade=t=out:")
+}
+
+test "punch look uses shadow-preserving curve" {
+    let fx = provide { std.sys.Host } { look_filter("punch", 0) }
+    assert fx.contains("curves=")
+    assert fx.contains("saturation=1.25")
 }

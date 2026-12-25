@@ -229,6 +229,83 @@ with tempfile.TemporaryDirectory() as work:
         call("render", project={**project, "declick_ms": 10}, output="declick.mp4")
         assert call("verify", src="declick.mp4", project={**project, "declick_ms": 10})["ok"]
 
+        # Contiguous same-source splits skip shared declick fades; real cuts keep them
+        def graph_of(proj):
+            args = call("plan", project=proj)["args"]
+            return args[args.index("-filter_complex") + 1]
+        def audio_chains(fc):
+            return [p for p in fc.split(";") if p.endswith("]") and "[a" in p[-5:]]
+
+        fc_contig = graph_of({
+            "declick_ms": 15,
+            "clips": [
+                {"src": "a clip.mp4", "start_ms": 0, "end_ms": 1000, "look": "clean"},
+                {"src": "a clip.mp4", "start_ms": 1000, "end_ms": 2000, "look": "punch"},
+                {"src": "a clip.mp4", "start_ms": 2000, "end_ms": 3000, "graphic": "lower", "text": "HI"},
+            ],
+        })
+        ac = audio_chains(fc_contig)
+        assert "afade=t=in:" in ac[0] and "afade=t=out:" not in ac[0], ac[0]
+        assert "afade=" not in ac[1], ac[1]
+        assert "afade=t=in:" not in ac[2] and "afade=t=out:" in ac[2], ac[2]
+        assert "atempo=" not in fc_contig, fc_contig
+        assert "concat=n=3:v=1:a=0[v];[a0][a1][a2]concat=n=3:v=0:a=1[a]" in fc_contig, fc_contig
+
+        fc_real = graph_of({
+            "declick_ms": 15,
+            "clips": [
+                {"src": "a clip.mp4", "start_ms": 0, "end_ms": 1000},
+                {"src": "a clip.mp4", "start_ms": 1200, "end_ms": 2200, "speed": 150},
+            ],
+        })
+        ar = audio_chains(fc_real)
+        assert "afade=t=in:" in ar[0] and "afade=t=out:" in ar[0], ar[0]
+        assert "afade=t=in:" in ar[1] and "afade=t=out:" in ar[1], ar[1]
+        assert "atempo=" not in ar[0] and "atempo=1.5," in ar[1], ar
+
+        # Hard splice of AAC MP4: no inserted >=15ms silence and A/V stays aligned
+        import struct
+        run("ffmpeg","-v","error","-f","lavfi","-i","testsrc2=s=320x180:r=30:d=3",
+            "-f","lavfi","-i","sine=frequency=440:sample_rate=48000:d=3",
+            "-c:v","libx264","-c:a","aac","tone.mp4")
+        splice_proj = {
+            "width": 320, "height": 180, "fps": 30, "declick_ms": 0,
+            "clips": [
+                {"src": "tone.mp4", "start_ms": 0, "end_ms": 1217},
+                {"src": "tone.mp4", "start_ms": 1500, "end_ms": 2500},
+            ],
+        }
+        call("render", project=splice_proj, output="splice.mp4")
+        assert call("verify", src="splice.mp4", project=splice_proj)["ok"]
+        sp_probe = call("probe", src="splice.mp4")
+        durs = [float(s["duration"]) for s in sp_probe["streams"]]
+        assert abs(durs[0] - durs[1]) < 0.05, durs
+        pcm_raw = run("ffmpeg","-v","error","-i","splice.mp4","-ac","1","-ar","48000","-f","s16le","-")
+        samples = struct.unpack(f"<{len(pcm_raw)//2}h", pcm_raw)
+        # Check every 10ms window from 100ms..2100ms has healthy signal (no 15ms silence gap)
+        win = 480  # 10ms at 48kHz
+        rms_vals = [(sum(x*x for x in samples[i:i+win]) / win) ** 0.5
+                    for i in range(4800, 100800, win)]
+        med_rms = sorted(rms_vals)[len(rms_vals) // 2]
+        assert min(rms_vals) > med_rms * 0.25, f"Silence dip at splice: min={min(rms_vals):.1f} med={med_rms:.1f}"
+
+        # Punch look: shadow-preserving curve filter and dark-frame luma check
+        fc_punch = graph_of({"clips": [{"src": "b.mp4", "end_ms": 500, "look": "punch"}]})
+        assert "curves=" in fc_punch and "saturation=1.25" in fc_punch, fc_punch
+        assert "eq=contrast=1.12:saturation=1.25" not in fc_punch, fc_punch
+        run("ffmpeg","-v","error","-f","lavfi","-i","color=c=0x22262c:s=160x90:r=30:d=1",
+            "-c:v","libx264","dark.mp4")
+        call("render", project={"width":160,"height":90,"fps":30,"clips":[{"src":"dark.mp4","end_ms":500,"look":"clean"}]}, output="dark_clean.mp4")
+        call("render", project={"width":160,"height":90,"fps":30,"clips":[{"src":"dark.mp4","end_ms":500,"look":"punch"}]}, output="dark_punch.mp4")
+        def mean_luma(path):
+            raw = run("ffmpeg","-v","error","-i",path,"-an","-frames:v","1","-f","rawvideo","-pix_fmt","rgb24","-")
+            ys = [0.2126*raw[i] + 0.7152*raw[i+1] + 0.0722*raw[i+2] for i in range(0, len(raw), 3)]
+            return sum(ys) / len(ys), sum(1 for y in ys if y < 1.0) / len(ys)
+        clean_y, _ = mean_luma("dark_clean.mp4")
+        punch_y, punch_black = mean_luma("dark_punch.mp4")
+        assert abs(punch_y - clean_y) / clean_y < 0.10, (clean_y, punch_y)
+        assert punch_black < 0.01, (punch_y, punch_black)
+
         print("PASS: MCP, edits, stream timing, graphics, sheet, scene cut, validation")
     finally:
         server.stdin.close()
