@@ -10,6 +10,8 @@ struct Clip {
     look: str = "clean",
     graphic: str = "none",
     text: str = "",
+    style: str = "classic",
+    cues: Vec<Cue> = [],
 }
 
 @derive(std.Json)
@@ -82,7 +84,7 @@ struct Format { duration: str = "" }
 @derive(std.Json)
 struct Info { streams: Vec<Stream>, format: Format }
 
-fn build(p: Project, draft: bool) -> Plan needs { std.sys.Stdio, std.sys.Process } {
+fn build(p: Project, draft: bool) -> Plan needs { std.sys.Fs, std.sys.Stdio, std.sys.Process } {
     if p.clips.is_empty() || p.clips.len() > 64 { stop("Expected 1 to 64 clips") }
     if p.width < 16 || p.height < 16 || p.width > 4096 || p.height > 4096 ||
         p.width % 2 != 0 || p.height % 2 != 0 || p.fps < 1 || p.fps > 60 {
@@ -100,7 +102,14 @@ fn build(p: Project, draft: bool) -> Plan needs { std.sys.Stdio, std.sys.Process
     let shots = Vec.new<Shot>()
     let total: u64 = 0
     let cache = Map.new<str,str>()
+    let font = ""
+    let cue_count: u64 = 0
     for c in p.clips {
+        cue_count += c.cues.len()
+        if cue_count > 128 { stop("Use at most 128 source cues per project") }
+        if font.is_empty() && (!c.cues.is_empty() || c.graphic == "title" || c.graphic == "lower" || c.graphic == "stamp") {
+            font = font_file()
+        }
         let i = shots.len()
         if c.speed < 50 || c.speed > 200 || c.volume > 400 {
             stop("Clip $i requires speed 50..200 and volume 0..400")
@@ -141,7 +150,7 @@ fn build(p: Project, draft: bool) -> Plan needs { std.sys.Stdio, std.sys.Process
         for arg in ["-protocol_whitelist","file","-threads","2","-ss","${c.start_ms}ms","-t","${len}ms","-i",local(c.src)] {
             args.push(arg.clone())
         }
-        graph.push("[$i:v:0]setpts=(PTS-STARTPTS)*100/${c.speed},fps=${p.fps},scale=$w:$h:force_original_aspect_ratio=decrease,pad=$w:$h:(ow-iw)/2:(oh-ih)/2,setsar=1,${fx}format=yuv420p,tpad=stop_mode=clone:stop_duration=1,trim=duration=${span}ms,${graphic(c, span)}null[v$i];")
+        graph.push("[$i:v:0]setpts=(PTS-STARTPTS)*100/${c.speed},fps=${p.fps},scale=$w:$h:force_original_aspect_ratio=decrease,pad=$w:$h:(ow-iw)/2:(oh-ih)/2,setsar=1,${fx}format=yuv420p,tpad=stop_mode=clone:stop_duration=1,trim=duration=${span}ms,${graphic(c, span, font)}${typeset(c, end, font)}null[v$i];")
         if audio && c.volume > 0 {
             graph.push("[$i:a:0]asetpts=PTS-STARTPTS,aresample=48000,aformat=channel_layouts=stereo,atempo=${c.speed.to_f64()/100.0},volume=${c.volume}/100,apad,")
         } else {
@@ -151,6 +160,7 @@ fn build(p: Project, draft: bool) -> Plan needs { std.sys.Stdio, std.sys.Process
         pairs.push("[v$i][a$i]")
     }
     graph.push("${pairs}concat=n=${shots.len()}:v=1:a=1[v][a]")
+    if graph.len() > 120000 { stop("Filter graph too long. Render shorter sequences") }
     let preset = if draft { "ultrafast" } else { "veryfast" }
     let quality = if draft { "28" } else { "18" }
     for arg in ["-filter_complex",graph,"-map","[v]","-map","[a]"] { args.push(arg.clone()) }
@@ -188,7 +198,7 @@ fn sheet(src: str, dest: str) needs { std.sys.Stdio, std.sys.Process } {
 pub fn main() needs { std.sys.Env, std.sys.Fs, std.sys.Process, std.sys.Stdio } {
     let a = std.os.args()
     if a.is_empty() || a[0] == "--help" {
-        say("oneg 0.2 | fit PROJECT TARGET_MS | plate STYLE TITLE OUT.mp4 | scenes VIDEO | graphics | init VIDEO... > edit.json | probe VIDEO | plan PROJECT | preview PROJECT OUT.mp4 | render PROJECT OUT.mp4 | sheet VIDEO OUT.jpg  (PROJECT may be - for stdin)")
+        say("oneg 0.3 | fit PROJECT TARGET_MS | plate STYLE TITLE OUT.mp4 | scenes VIDEO | graphics | init VIDEO... > edit.json | probe VIDEO | plan PROJECT | preview PROJECT OUT.mp4 | render PROJECT OUT.mp4 | sheet VIDEO OUT.jpg  (PROJECT may be - for stdin)")
         return
     }
     if a[0] == "graphics" { say(std.json.encode(graphics())); return }
@@ -256,7 +266,14 @@ fn strict(raw: str) -> bool fails { std.json.Bad } {
     if !(fields(mut root, ["width","height","fps","clips","encoder"])?) { return false }
     while (clips.next_elem()?) is .Some(item) {
         let clip = item
-        if !(fields(mut clip, ["src","start_ms","end_ms","look","volume","speed","graphic","text"])?) { return false }
+        if (clip.get_field("cues")?) is .Some(list) {
+            let cues = list
+            while (cues.next_elem()?) is .Some(entry) {
+                let cue = entry
+                if !(fields(mut cue, ["start_ms","end_ms","text","style","motion","color","position"])?) { return false }
+            }
+        }
+        if !(fields(mut clip, ["src","start_ms","end_ms","look","volume","speed","graphic","text","style","cues"])?) { return false }
     }
     true
 }

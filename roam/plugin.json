@@ -1,0 +1,8 @@
+{
+  "version": "0.3.0",
+  "$schema": "https://pi.dev/schemas/pi-roam-plugin.schema.json",
+  "name": "oneg.studio",
+  "title": "oneg Studio",
+  "description": "Deliver timecoded editing requests from one local oneg media folder to a chosen session.",
+  "requires": ["pi.sessions", "pi.mcp"]
+}

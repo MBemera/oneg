@@ -2,18 +2,18 @@
 
 A local video editor for agents and people. Blood compiles a JSON timeline into one FFmpeg filter graph. Edit it in the browser, through MCP or with a command. Keep the project alongside your footage and change tools without converting it.
 
-![Studio reviewing an agent proposal for Pulse](studio.jpg)
+![Studio editing a Sanguine title](studio.jpg)
 
 ## Start
 
-Install [Blood 0.0.19](https://github.com/anomalyco/blood), a compatible Clang and FFmpeg with ffprobe, libx264, AAC, drawtext, gradients and a default font. The interface and text presets prefer Inter when installed. Python 3.10+ is only needed for the optional bridges and integration tests. Tested on Linux x86-64.
+Install [Blood 0.0.19](https://github.com/anomalyco/blood), a compatible Clang and FFmpeg with ffprobe, libx264, AAC, drawtext, gradients and FreeType. Keep fonts/Sanguine.ttf next to the binary inside its fonts folder. Studio loads the bundled WOFF2. Both come from [Sanguine](https://github.com/MBemera/sanguine/tree/2c7fbee4d7187abb6f55f4a47c5fd37ff85327b1) under the [MIT licence](fonts/LICENSE). Python 3.10+ is only needed for the optional bridges and integration tests. Tested on Linux x86-64.
 
 ```sh
 blood build --release --opt z -o oneg
 python3 studio.py /path/to/footage
 ```
 
-Studio opens on loopback. Choose a trusted media folder. Import copies files into it and refuses name collisions. Click a thumbnail to append the whole video or choose Detect scenes to add individual shots. Click the ruler to seek, press S to split, use arrows to step and Space to play. Use Clip for in/out points, speed, volume and overlays. Use Output for frame size, frame rate and encoder. Move clips, duplicate, delete or undo. Save project downloads the editable timeline. Put it beside the footage for CLI use.
+Studio opens on loopback. Choose a trusted media folder. Import copies files into it and refuses name collisions. Click a thumbnail to append the whole video or choose Detect scenes to add individual shots. Click the ruler to seek, press S to split, use arrows to step and Space to play. Use Clip for in/out points, speed, volume and overlays. Use Output for frame size, frame rate and encoder. Move clips, duplicate, delete or undo. Save downloads the editable timeline. Put it beside the footage for CLI use.
 
 The source monitor approximates looks and caps volume at 100%. Use Preview for composited graphics and encoded timing. Export downloads H.264/AAC MP4. The browser needs a playable source codec. Studio and MCP use media basenames from one folder. CLI paths resolve from the working directory.
 
@@ -52,12 +52,26 @@ For existing footage use `oneg scenes take.mp4 > shots.json` to find hard cuts w
 | speed, volume | Integer percentages. Speed 50–200, volume 0–400. Both default to 100. |
 | look | clean, mirror, mono, punch |
 | graphic | none, lower, title, stamp, frame, focus, flash, fade, letterbox |
-| text | Up to 48 ASCII letters, digits, spaces or .!?/- |
+| text | Up to 48 printable ASCII characters |
+| style | Sanguine classic, bold, italic or bolditalic |
+| cues | Up to 128 across the sequence, in source milliseconds. Order by time without overlap within a clip. |
 | encoder | cpu, nvenc or videotoolbox. Hardware modes require a compatible FFmpeg build, driver and device. |
 
 Blood caches probe results per project invocation. Each clip seeks at input. The graph normalises stereo to 48 kHz and supplies silence when needed. Preview halves standard dimensions. Plan reports intended duration, rounded down to milliseconds per clip. Frame rounding and source timestamps can affect actual durations. Check the final streams. This is a single-track hard-cut editor with one preset graphic per clip. It has no multitrack audio mixer. Use new output paths. A failed direct CLI encode may leave a partial file.
 
+## Sanguine
+
+Choose **Type** to replace the selected clip’s timed text with a line or evenly spaced words. Click a word on the timeline to seek. The viewer approximates animation. Check Preview for final placement. **Save SRT** exports the sequence. An example clip with a rising title follows.
+
+```json
+{"src":"take.mp4","cues":[{"start_ms":250,"end_ms":1600,"text":"Signal","style":"bolditalic","position":"center","color":"white","motion":"rise"}]}
+```
+
+Times stay tied to the source through trims, splits and speed changes. Cues outside the trim are hidden. The MCP tools can import a local SRT, extract matching passages with handles, and export a retimed SRT. Spoken words require existing timestamps for accurate sync.
+
 ## Connect an agent
+
+Use the [Pi Roam setup](roam/README.md) for notifications to one editing session. The optional plugin needs a dedicated Pi and a configured model. The standard inbox also works with other MCP clients.
 
 Register this stdio MCP server with your client, using absolute paths. No API key or Python packages required.
 
@@ -67,19 +81,20 @@ Register this stdio MCP server with your client, using absolute paths. No API ke
 
 ### Studio review
 
-1. Start Studio and the agent server in the **same media directory**. Add footage, select **Agent**, and choose **Inspect source**, **Cut pauses** or **Fit to time**. These three actions work offline without a model.
-2. For a custom edit, write a brief and choose **Queue for agent**. In your MCP client ask your agent to pick up the request using [oneg-review](skills/oneg-review/SKILL.md). The studio does not launch a model or wake a sleeping client. The external agent must call inbox and propose.
+1. Point Studio and the agent at the **same media directory**. For offline controls open **Agent → Quick edits**. Inspect source, Cut pauses and Fit to time work locally.
+2. Seek to a frame and send a brief. **Send to Pi Roam** notifies the configured session. **Send to inbox** queues locally for manual collection with [oneg-review](skills/oneg-review/SKILL.md). Click a reply’s timecode to jump there. Add follow-up notes while the request is pending.
 3. Keep the tab open. Compare the shot changes, download a rendered preview, then apply or discard. Editing the timeline disables application of an outdated proposal. Undo those edits or discard and request a fresh cut. One Undo reverses the entire accepted proposal.
 
-The local SQLite file `.oneg-review.sqlite3` retains briefs, timeline snapshots, proposals and review decisions. It contains no video. Keep the folder private. Remove this database after closing both processes to clear the review history. The active review is bound to the browser tab. Use trusted media only. Neither bridge is a filesystem sandbox.
+The local SQLite file `.oneg-review.sqlite3` retains messages, briefs, timeline snapshots, proposals and review decisions. It contains no video. Keep the folder private. Remove this database after closing both processes to clear the review history. The active review is bound to the browser tab. Use trusted media only. Neither bridge is a filesystem sandbox.
 
-### 24 MCP tools
+### 34 MCP tools
 
 | Workflow | Tools |
 |---|---|
-| Find footage | media, probe, scenes, sheet, frame, inspect |
-| Build an edit | load, edit, tighten, fit, graphics, plate |
-| Review together | inbox, propose, status, compare |
+| Find footage | media, probe, scenes, sheet, frame, inspect, locate |
+| Build an edit | load, edit, tighten, fit, graphics, plate, extract_range |
+| Text and subtitles | typography, captions, kinetic, import_srt, export_srt, select_text |
+| Review together | inbox, context, reply, propose, status, compare |
 | Check and export | plan, save, preview, render, verify |
 | Background rendering | enqueue, job, cancel |
 
@@ -125,4 +140,4 @@ blood build --release --opt z -o oneg
 python3 smoke.py
 ```
 
-The smoke test generates local test footage, runs all 24 MCP tools on POSIX, checks stream duration, scene boundaries, four animated plates and all overlay presets, and exercises review decisions, job cancellation, invalid requests and overwrite refusal.
+The smoke test generates local test footage, runs all 34 MCP tools on POSIX, checks stream duration, scene boundaries, four animated plates and all overlay presets, and exercises review decisions, job cancellation, invalid requests and overwrite refusal.

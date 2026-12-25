@@ -26,7 +26,7 @@ with tempfile.TemporaryDirectory() as work:
         return json.loads(block["text"])
     try:
         assert rpc("initialize")["serverInfo"]["name"]=="oneg"
-        assert len(rpc("tools/list")["tools"])==24
+        assert len(rpc("tools/list")["tools"])==34
         assert len(call("media"))==2
         project={"clips":[{"src":"a clip.mp4","start_ms":200,"end_ms":2200,"speed":200,"look":"mono"},
                           {"src":"b.mp4","speed":50,"end_ms":1000}]}
@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory() as work:
         assert call("probe",src="draft.mp4")["streams"][0]["width"]==640
         call("render",bad=True,project=project,output="out.mp4")
         call("probe",bad=True,src="../secret.mp4")
-        for changes in [dict(speed=0),dict(end_ms=5000),dict(typo=1),dict(text="x:y"),dict(graphic="unknown")]:
+        for changes in [dict(speed=0),dict(end_ms=5000),dict(typo=1),dict(text="x\ny"),dict(graphic="unknown")]:
             call("plan",bad=True,project={"clips":[dict(src="b.mp4",**changes)]})
         assert call("load", filename="cut.json")["clips"][0]["speed"]==200
         assert call("frame",src="out.mp4",at_ms=200)[:2]==b"\xff\xd8"
@@ -80,7 +80,16 @@ with tempfile.TemporaryDirectory() as work:
             os.chdir(root)
             token=workflow.action("request",dict(project=project,brief="Shorten"))["id"]
             assert call("inbox")[0]["id"]==token
+            assert call("locate",project=project,at_ms=1000)["source_ms"]==0
+            assert call("extract_range",project=project,start_ms=500,end_ms=1500)["duration_ms"]==1000
+            call("locate",bad=True,project=project,at_ms=3000)
+            call("reply",id=token,text="Keep the start?",at_ms=200)
+            workflow.action("message",dict(id=token,text="Yes",at_ms=350))
+            ctx=call("context",id=token)
+            assert [m["author"] for m in ctx["messages"]]==["editor","agent","editor"]
+            assert ctx["messages"][-1]["at_ms"]==350
             call("propose",id=token,summary="Cut in half",project=fit["project"])
+            call("reply",bad=True,id=token,text="late",at_ms=0)
             call("propose",bad=True,id=token,summary="Late change",project=edit)
             assert call("status",id=token)["state"]=="ready"
             workflow.action("accepted",{"id":token})
@@ -100,6 +109,28 @@ with tempfile.TemporaryDirectory() as work:
             assert state["state"]=="complete",state
             assert not (root/"later.mp4").exists()
             assert call("verify",project=project,src="async.mp4")["ok"]
+        assert len(call("typography")["styles"])==4
+        base={"clips":[{"src":"a clip.mp4","start_ms":200,"end_ms":2200,"speed":200}]}
+        settings=dict(position="center",color="white",motion="punch",style="bolditalic")
+        words=call("kinetic",project=base,index=0,text="HELLO WORLD",**settings)["project"]
+        assert words["clips"][0]["cues"][1]["start_ms"]==1200
+        call("export_srt",project=words,output="titles.srt")
+        assert "00:00:00,500 --> 00:00:01,000" in (root/"titles.srt").read_text()
+        call("export_srt",bad=True,project=words,output="titles.srt")
+        imported=call("import_srt",project={"clips":[{"src":"a clip.mp4"}]},index=0,filename="titles.srt",**settings)["project"]
+        assert call("select_text",project=imported,query="WORLD",padding_ms=0)["duration_ms"]==500
+        split=call("edit",project=words,operations=[{"index":0,"op":"split","at_ms":1200}])["project"]
+        call("export_srt",project=split,output="split.srt")
+        assert (root/"split.srt").read_bytes()==(root/"titles.srt").read_bytes()
+        call("import_srt",bad=True,project=base,index=0,filename="../titles.srt",**settings)
+        cues=[dict(start_ms=200+i*500,end_ms=700+i*500,text="It's 100%: A, B!",style=style,motion=motion)
+              for i,(style,motion) in enumerate(zip(call("typography")["styles"],call("typography")["motions"]))]
+        all_styles=call("captions",project=base,index=0,cues=cues)["project"]
+        call("render",project=all_styles,output="type.mp4")
+        assert call("verify",project=all_styles,src="type.mp4")["ok"]
+        call("captions",bad=True,project=base,index=0,cues=cues+cues)
+        for change in [dict(style="bad"),dict(text="🙃"),dict(color="red,box"),dict(unknown=True)]:
+            call("captions",bad=True,project=base,index=0,cues=[{**cues[0],**change}])
         print("PASS: MCP, edits, stream timing, graphics, sheet, scene cut, validation")
     finally:
         server.stdin.close()

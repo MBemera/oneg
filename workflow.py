@@ -7,10 +7,11 @@ import re
 import sqlite3
 import subprocess
 import uuid
+import time
 
 BIN = Path(__file__).resolve().with_name("oneg")
 MEDIA = {".mp4", ".mov", ".m4v", ".mkv", ".webm"}
-DEFAULTS = dict(start_ms=0, end_ms=0, speed=100, volume=100, look="clean", graphic="none", text="")
+DEFAULTS = dict(start_ms=0, end_ms=0, speed=100, volume=100, look="clean", graphic="none", text="", style="classic", cues=[])
 
 
 def local(name, extensions=MEDIA):
@@ -195,6 +196,29 @@ def review(action, data):
         with con:
             con.execute("""CREATE TABLE IF NOT EXISTS requests
                 (id TEXT PRIMARY KEY, brief TEXT, base TEXT, result TEXT, state TEXT)""")
+            con.execute("""CREATE TABLE IF NOT EXISTS messages
+                (seq INTEGER PRIMARY KEY, request TEXT, author TEXT, body TEXT, at_ms INTEGER, delivery TEXT)""")
+            con.execute("CREATE INDEX IF NOT EXISTS thread ON messages(request,seq)")
+            con.execute("CREATE TABLE IF NOT EXISTS roam (key INTEGER PRIMARY KEY, ping INTEGER, target TEXT)")
+            bridge = con.execute("SELECT target FROM roam WHERE key=1 AND ping BETWEEN ? AND ?",
+                                      (int(time.time())-6,int(time.time())+1)).fetchone()
+            linked = bool(bridge)
+            if action=="link":
+                return {"linked":linked}
+
+            def post(author,body):
+                if not isinstance(body,str) or not 1<=len(body.strip())<=1500:
+                    raise ValueError("Write 1 to 1500 characters")
+                at=number(data.get("at_ms",0),0,86400000*128)
+                delivery="local"
+                if author=="editor" and data.get("roam") is True:
+                    if not linked:
+                        raise ValueError("Pi Roam disconnected. Retry or use the inbox.")
+                    delivery="queued:"+bridge[0]
+                seq=con.execute("INSERT INTO messages(request,author,body,at_ms,delivery) VALUES (?,?,?,?,?)",
+                                (token,author,body.strip(),at,delivery)).lastrowid
+                return dict(id=token,seq=seq,state="pending")
+
             if action=="request":
                 brief = data["brief"].strip()
                 if not 1<=len(brief)<=1500:
@@ -203,17 +227,26 @@ def review(action, data):
                 token = uuid.uuid4().hex
                 con.execute("INSERT INTO requests VALUES (?,?,?,NULL,'pending')",
                             (token,brief,json.dumps(base)))
-                return {"id":token,"state":"pending"}
+                return post("editor",brief)
             if action=="inbox":
                 return [{"id":i,"brief":b,"project":json.loads(p)} for i,b,p in con.execute(
                     "SELECT id,brief,base FROM requests WHERE state='pending' ORDER BY rowid LIMIT 10")]
             token = data["id"]
+            con.execute("BEGIN IMMEDIATE" if action in ("reply","message") else "BEGIN")
             row = con.execute("SELECT base,result,state FROM requests WHERE id=?",(token,)).fetchone()
             if row is None:
                 raise ValueError("Unknown request")
             base,result,state = row
-            if action=="status":
-                return {"id":token,"state":state,"proposal":json.loads(result) if result else None}
+            if action in ("message","reply") and state=="pending":
+                return post("agent" if action=="reply" else "editor",data["text"])
+            if action in ("status","context"):
+                thread=[dict(seq=i,author=a,text=b,at_ms=t,delivery=d.split(":")[0]) for i,a,b,t,d in con.execute(
+                    "SELECT seq,author,body,at_ms,delivery FROM messages WHERE request=? ORDER BY seq",(token,))]
+                info=dict(id=token,state=state,messages=thread,proposal=json.loads(result) if result else None)
+                if action=="context":
+                    info.update(project=json.loads(base),brief=con.execute("SELECT brief FROM requests WHERE id=?",(token,)).fetchone()[0])
+                return info
+            con.commit()
             if action=="propose":
                 if state!="pending":
                     raise ValueError("Request already handled")
@@ -241,7 +274,26 @@ def review(action, data):
 
 
 def action(name,a):
-    if name in ("inbox","propose","status","request","accepted","dismissed"):
+    if name in ("locate","extract_range"):
+        project,total=normalize(a["project"])
+        start=number(a["at_ms"] if name=="locate" else a["start_ms"],0,total-1)
+        end=start+1 if name=="locate" else number(a["end_ms"],start+1,total)
+        clips=[]
+        for i,shot in enumerate(engine("plan",project)["shots"]):
+            c=project["clips"][i]
+            offset=shot["offset_ms"]
+            stop=offset+shot["duration_ms"]
+            if start>=stop or end<=offset:
+                continue
+            lo=c["start_ms"]+max(0,start-offset)*c["speed"]//100
+            hi=c["end_ms"] if end>=stop else min(c["end_ms"],c["start_ms"]+((end-offset)*c["speed"]+99)//100)
+            if name=="locate":
+                return dict(index=i,src=c["src"],source_ms=lo,
+                            cues=[q for q in c["cues"] if q["start_ms"]<=lo<q["end_ms"]])
+            clips.append(dict(c,start_ms=lo,end_ms=hi))
+        cut,ms=normalize(dict(project,clips=clips))
+        return dict(project=cut,duration_ms=ms)
+    if name in ("context","reply","link","message","inbox","propose","status","request","accepted","dismissed"):
         return review(name,a)
     if name=="fit":
         ms=number(a["target_ms"],1,86400000*128)

@@ -2,7 +2,7 @@
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
-import workflow
+import workflow, captions
 import sqlite3
 import json, mimetypes, os, re, shutil, subprocess, sys, tempfile, threading, webbrowser
 
@@ -37,6 +37,8 @@ class Studio(BaseHTTPRequestHandler):
         route = urlsplit(self.path).path
         if route == "/":
             return self.reply((HOME / "studio.html").read_bytes(), mime="text/html; charset=utf-8")
+        if route == "/Sanguine.woff2":
+            return self.reply((HOME/"fonts"/"Sanguine.woff2").read_bytes(),mime="font/woff2")
         if route == "/graphics":
             return self.reply(subprocess.check_output([BIN, "graphics"]))
         if route == "/bin":
@@ -78,7 +80,13 @@ class Studio(BaseHTTPRequestHandler):
             try:
                 op=self.path[7:]
                 size=int(self.headers["Content-Length"])
-                if op not in {"status","request","accepted","dismissed","inspect","tighten","fit","compare"} or not 0<size<=262144:
+                if op in {"kinetic","captions","subtitles","select_text"} and 0<size<=262144:
+                    data=json.loads(self.rfile.read(size))
+                    if op=="subtitles":
+                        project,_=workflow.normalize(data["project"])
+                        return self.reply({"text":captions.subtitle_text(project)})
+                    return self.reply(captions.action(op,data))
+                if op not in {"message","link","status","request","accepted","dismissed","inspect","tighten","fit","compare"} or not 0<size<=262144:
                     return self.send_error(400)
                 return self.reply(workflow.action(op,json.loads(self.rfile.read(size))))
             except (ValueError, KeyError, IndexError, TypeError, OSError, AttributeError, sqlite3.Error) as e:

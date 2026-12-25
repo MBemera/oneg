@@ -1,0 +1,94 @@
+namespace oneg
+
+// Times are absolute source milliseconds. A split can share the original list.
+@derive(std.Json)
+struct Cue {
+    start_ms: u64,
+    end_ms: u64,
+    text: str,
+    style: str = "classic",
+    motion: str = "still",
+    position: str = "bottom",
+    color: str = "white",
+}
+
+fn font_file() -> str needs { std.sys.Process, std.sys.Stdio, std.sys.Fs } {
+    let path = std.sys.Process.self_path() ?? ""
+    let parts = path.split("/")
+    let dir = std.text.join(parts.slice(0, parts.len() - 1), "/")
+    let font = "$dir/fonts/Sanguine.ttf"
+    if !(std.sys.Fs.exists(font) ?? false) { stop("Missing fonts/Sanguine.ttf beside oneg") }
+    if font.contains("'") || font.contains(":") || font.contains("\\") {
+        stop("Install oneg in a directory without quotes, colons or backslashes")
+    }
+    font
+}
+
+fn base_glyph(style: str) -> u32 {
+    match style {
+        "classic" => 0xe3e4,
+        "bold" => 0xe443,
+        "italic" => 0xe4a2,
+        "bolditalic" => 0xe501,
+        _ => 0,
+    }
+}
+
+// Remap all printable characters, including punctuation, before interpolation.
+// Only glyph aliases enter the filter. Projects and sidecars keep plain text.
+fn glyphs(s: str, style: str) -> str needs { std.sys.Process, std.sys.Stdio } {
+    let base = base_glyph(style)
+    if base == 0 { stop("Unknown Sanguine style") }
+    if s.len() > 48 { stop("Maximum 48 characters per line") }
+    let result = ""
+    for i in 0..s.len() {
+        let ch = s.byte(i).to_u32()
+        if ch < 32 || ch > 126 { stop("Sanguine requires printable ASCII") }
+        std.text.push_scalar(mut result, base + ch - 32)
+    }
+    result
+}
+
+fn typeset(c: Clip, end: u64, font: str) -> str needs { std.sys.Process, std.sys.Stdio } {
+    let graph = ""
+    let last: u64 = 0
+    for cue in c.cues {
+        if cue.start_ms < last || cue.end_ms <= cue.start_ms || cue.end_ms > 86400000 || cue.text.trim().is_empty() {
+            stop("Use ordered non-overlapping cues with non-empty text")
+        }
+        last = cue.end_ms
+        let txt = glyphs(cue.text, cue.style)
+        let color = match cue.color {
+            "white" => "white",
+            "red" => "0xff3646",
+            "black" => "black",
+            _ => { stop("Unknown type colour"); "" },
+        }
+        let pos = match cue.position {
+            "center" => "0.5",
+            "top" => "0.14",
+            "bottom" => "0.84",
+            _ => { stop("Unknown type position"); "" },
+        }
+        let size = if cue.position == "center" { "0.19" } else { "0.074" }
+        if cue.motion != "still" && cue.motion != "rise" && cue.motion != "slide" && cue.motion != "punch" { stop("Unknown type motion") }
+        if cue.end_ms <= c.start_ms || cue.start_ms >= end { continue }
+        let a = (std.num.max(cue.start_ms, c.start_ms) - c.start_ms).to_f64() / (10.0 * c.speed.to_f64())
+        let b = (std.num.min(cue.end_ms, end) - c.start_ms).to_f64() / (10.0 * c.speed.to_f64())
+        let u = "pow(max(0,1-(t-$a)*4.5),3)"
+        let dx = if cue.motion == "slide" { "-w*0.22*$u" } else { "" }
+        let dy = if cue.motion == "rise" { "+h*0.14*$u" } else { "" }
+        let scale = if cue.motion == "punch" { "*(1+0.4*$u)" } else { "" }
+        let alpha = if cue.motion == "still" { "1" } else { "min(1,min((t-$a)*15,($b-t)*15))" }
+        let n = cue.text.len()
+        let shade = if cue.color == "black" { "white@0.22" } else { "black@0.55" }
+        graph.push("drawtext=fontfile='$font':expansion=none:text='$txt':fontcolor=$color:shadowx=1:shadowy=2:shadowcolor=$shade:fontsize='min(h*$size${scale},w*1.18/$n)':x='(w-tw)/2$dx':y='h*$pos-th/2$dy':alpha='$alpha':enable='gte(t,$a)*lt(t,$b)',")
+    }
+    graph
+}
+
+test "Sanguine private use blocks" {
+    assert base_glyph("classic") == 0xe3e4
+    assert base_glyph("bolditalic") + 94 == 0xe55f
+    assert base_glyph("other") == 0
+}
